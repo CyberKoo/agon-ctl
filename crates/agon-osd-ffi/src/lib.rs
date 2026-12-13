@@ -102,9 +102,13 @@ impl From<DisplayInfo> for DisplayRecord {
     }
 }
 
+pub(crate) fn escape_nul(value: &str) -> String {
+    value.replace('\0', "\\0")
+}
+
 pub(crate) fn c_string(value: &str) -> CString {
     // Device labels can contain embedded NULs; preserve the rest of the label.
-    CString::new(value.replace('\0', "\\0")).expect("embedded NULs were escaped")
+    CString::new(escape_nul(value)).expect("embedded NULs were escaped")
 }
 
 // All callers are exports with the same pointer validity contract as the C header.

@@ -1,4 +1,4 @@
-use agon_osd::{DdcError, OsdError};
+use agon_osd::{DdcError, OsdError, TransportError};
 
 pub(crate) const OK: u32 = 0;
 pub(crate) const INVALID_ARGUMENT: u32 = 1;
@@ -44,7 +44,8 @@ impl From<OsdError> for ApiError {
             OsdError::Ddc(
                 DdcError::Unsupported { .. }
                 | DdcError::UnsupportedFeature { .. }
-                | DdcError::UnsupportedCapabilities,
+                | DdcError::UnsupportedCapabilities
+                | DdcError::Transport(TransportError::UnsupportedFeature(_)),
             ) => UNSUPPORTED_FEATURE,
             OsdError::Ddc(DdcError::Transport(_)) => TRANSPORT_ERROR,
             OsdError::Ddc(DdcError::InvalidResponse(_) | DdcError::ChecksumMismatch) => {

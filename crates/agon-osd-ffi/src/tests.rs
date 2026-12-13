@@ -376,7 +376,7 @@ fn all_osd_error_variants_map_to_status_and_preserve_messages() {
         ),
         (
             DdcError::Transport(TransportError::UnsupportedFeature("transport unsupported")),
-            TRANSPORT_ERROR,
+            UNSUPPORTED_FEATURE,
         ),
         (DdcError::InvalidResponse("bad response"), INVALID_RESPONSE),
         (DdcError::ChecksumMismatch, INVALID_RESPONSE),

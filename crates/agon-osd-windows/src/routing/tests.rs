@@ -157,6 +157,36 @@ fn refreshed_dxva2_monitor_keeps_standard_route() {
 }
 
 #[test]
+fn repeated_dxva2_refresh_error_falls_back_to_raw_channel() {
+    let events = Events::default();
+    let mut channels = channels(&events, 1);
+    for _ in 0..2 {
+        channels
+            .standard
+            .as_mut()
+            .unwrap()
+            .replies
+            .push_back(Err(TransportError::Io {
+                operation: "GetVCPFeatureAndVCPFeatureReply",
+                code: windows_sys::Win32::Foundation::ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS,
+            }));
+    }
+
+    assert!(query(&mut channels, Feature::Brightness).is_ok());
+    assert_eq!(
+        *events.borrow(),
+        [
+            ("dxva2", "write"),
+            ("dxva2", "read"),
+            ("dxva2", "write"),
+            ("dxva2", "read"),
+            ("raw0", "write"),
+            ("raw0", "read"),
+        ]
+    );
+}
+
+#[test]
 fn failed_dxva2_monitor_refresh_falls_back_to_raw_channel() {
     let events = Events::default();
     let mut channels = channels(&events, 1);
@@ -578,5 +608,73 @@ fn capabilities_move_the_whole_fragment_query_to_a_raw_channel() {
     assert_eq!(
         *events.borrow(),
         [("dxva2", "capabilities"), ("raw0", "capabilities")]
+    );
+}
+
+#[test]
+fn capabilities_fallback_does_not_divert_standard_vcp_from_dxva2() {
+    struct MixedMock {
+        name: &'static str,
+        events: Events,
+    }
+
+    impl DdcTransport for MixedMock {
+        fn read_vcp(&mut self, _address: Address) -> Result<VcpValue, DdcError> {
+            self.events.borrow_mut().push((self.name, "read_vcp"));
+            Ok(VcpValue {
+                current: 50,
+                maximum: 100,
+            })
+        }
+
+        fn write_vcp(&mut self, _address: Address, _value: u16) -> Result<(), DdcError> {
+            self.events.borrow_mut().push((self.name, "write_vcp"));
+            Ok(())
+        }
+
+        fn read_capabilities(
+            &mut self,
+            offset: u16,
+        ) -> Result<agon_osd::CapabilityFragment, DdcError> {
+            self.events.borrow_mut().push((self.name, "capabilities"));
+            if self.name == "dxva2" {
+                Err(DdcError::UnsupportedCapabilities)
+            } else {
+                Ok(agon_osd::CapabilityFragment {
+                    offset,
+                    data: vec![0, 2, 4],
+                })
+            }
+        }
+    }
+
+    let events = Events::default();
+    let mut channels = Channels::new(
+        Some(MixedMock {
+            name: "dxva2",
+            events: events.clone(),
+        }),
+        vec![MixedMock {
+            name: "raw0",
+            events: events.clone(),
+        }],
+    );
+
+    let err = channels.read_capabilities(0).unwrap_err();
+    assert!(channels.recover_capabilities(&err));
+    channels.read_capabilities(0).unwrap();
+    channels.read_capabilities(3).unwrap();
+    channels.read_vcp(Address::Standard(0x10)).unwrap();
+    channels.write_vcp(Address::Standard(0x10), 40).unwrap();
+
+    assert_eq!(
+        *events.borrow(),
+        [
+            ("dxva2", "capabilities"),
+            ("raw0", "capabilities"),
+            ("raw0", "capabilities"),
+            ("dxva2", "read_vcp"),
+            ("dxva2", "write_vcp"),
+        ]
     );
 }

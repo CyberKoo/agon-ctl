@@ -22,4 +22,6 @@ unsafe extern "C" {
         encoding: u32,
     ) -> u8;
     pub fn CFDictionaryGetValue(dictionary: CfRef, key: CfRef) -> CfRef;
+    pub fn CFDictionaryGetCount(dictionary: CfRef) -> i64;
+    pub fn CFDictionaryGetKeysAndValues(dictionary: CfRef, keys: *mut CfRef, values: *mut CfRef);
 }

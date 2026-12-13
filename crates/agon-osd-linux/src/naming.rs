@@ -28,7 +28,7 @@ impl DisplayNamer {
                 let name = identity.name.clone().unwrap_or(connector.name);
                 (name, identity)
             }
-            None => (id.clone(), EdidIdentity::default()),
+            None => (id.clone(), ddc_identity.unwrap_or_default()),
         };
         DisplayInfo::new(
             id,
@@ -59,7 +59,11 @@ impl DisplayNamer {
             .iter()
             .enumerate()
             .filter_map(|(index, connector)| {
-                let candidate = connector.as_ref()?.identity.as_ref()?;
+                let connector = connector.as_ref()?;
+                if connector.bus.is_some() {
+                    return None;
+                }
+                let candidate = connector.identity.as_ref()?;
                 (candidate.vendor_id == identity.vendor_id
                     && candidate.model_id == identity.model_id
                     && candidate.serial_number == identity.serial_number)
@@ -248,5 +252,31 @@ mod tests {
         let unmatched = namer.display_info(5, Path::new("/dev/i2c-5"), None);
         assert_eq!(ambiguous.name(), "i2c-4");
         assert_eq!(unmatched.name(), "i2c-5");
+    }
+
+    #[test]
+    fn unmatched_bus_preserves_ddc_edid_identity_while_using_bus_id_name() {
+        let fixture = Fixture::new();
+        let edid = valid_edid("AGON DDC", 0x1234, 0x5678, 99);
+        let mut namer = DisplayNamer::load(&fixture.drm, &mut |_| {});
+
+        let info = namer.display_info(7, Path::new("/dev/i2c-7"), parse_edid(&edid));
+        assert_eq!(info.name(), "i2c-7");
+        assert_eq!(info.vendor_id(), 0x1234);
+        assert_eq!(info.model_id(), 0x5678);
+        assert_eq!(info.serial_number(), 99);
+    }
+
+    #[test]
+    fn edid_fallback_does_not_steal_connector_bound_to_another_bus() {
+        let fixture = Fixture::new();
+        let edid = valid_edid("AGON BOUND", 0x1234, 0x5678, 42);
+        fixture.connector("card1-DP-1", "connected", Some(6), Some(&edid));
+        let mut namer = DisplayNamer::load(&fixture.drm, &mut |_| {});
+
+        let bus_4 = namer.display_info(4, Path::new("/dev/i2c-4"), parse_edid(&edid));
+        let bus_6 = namer.display_info(6, Path::new("/dev/i2c-6"), parse_edid(&edid));
+        assert_eq!(bus_4.name(), "i2c-4");
+        assert_eq!(bus_6.name(), "AGON BOUND");
     }
 }

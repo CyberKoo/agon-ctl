@@ -6,17 +6,22 @@ enum Route {
     Raw(usize),
 }
 
-/// Only selection state: no I/O and no retry loop. Standard and extended
-/// preferences are independent and live as long as the display object.
+/// Only selection state: no I/O and no retry loop. Standard, extended, and
+/// capabilities preferences are independent and live as long as the display object.
 #[derive(Default)]
 struct Routing {
-    preferred: [Option<Route>; 2],
+    preferred: [Option<Route>; 3],
     attempt: Option<(DdcRequest, Route)>,
     next: Option<(DdcRequest, Route)>,
+    refreshed_standard: Option<DdcRequest>,
 }
 
 fn request_class(request: DdcRequest) -> usize {
-    usize::from(matches!(request, DdcRequest::Vcp(Address::Extended { .. })))
+    match request {
+        DdcRequest::Vcp(Address::Standard(_)) => 0,
+        DdcRequest::Vcp(Address::Extended { .. }) => 1,
+        DdcRequest::Capabilities => 2,
+    }
 }
 
 impl Routing {
@@ -138,6 +143,9 @@ impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
         request: DdcRequest,
         operation: impl FnOnce(&mut dyn DdcTransport) -> Result<T, DdcError>,
     ) -> Result<T, DdcError> {
+        if self.routing.refreshed_standard != Some(request) {
+            self.routing.refreshed_standard = None;
+        }
         let route = self
             .routing
             .select(request, self.standard.is_some(), self.raw.len());
@@ -150,6 +158,7 @@ impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
         if result.is_ok() {
             self.routing.preferred[request_class(request)] = Some(route);
             self.routing.attempt = None;
+            self.routing.refreshed_standard = None;
         }
         result
     }
@@ -165,6 +174,7 @@ impl<S: DdcTransport, R: DdcTransport> DdcTransport for Channels<S, R> {
     fn write_vcp(&mut self, address: Address, value: u16) -> Result<(), DdcError> {
         self.routing.attempt = None;
         self.routing.next = None;
+        self.routing.refreshed_standard = None;
         let route = self
             .routing
             .preferred(
@@ -184,18 +194,18 @@ impl<S: DdcTransport, R: DdcTransport> DdcTransport for Channels<S, R> {
     }
 
     fn recover_read(&mut self, address: Address, error: &DdcError) -> bool {
-        if self.routing.attempt == Some((DdcRequest::Vcp(address), Route::Standard))
+        let request = DdcRequest::Vcp(address);
+        if self.routing.attempt == Some((request, Route::Standard))
+            && self.routing.refreshed_standard != Some(request)
             && crate::dxva2::is_refreshed_monitor_error(error)
         {
-            self.routing.next = Some((DdcRequest::Vcp(address), Route::Standard));
+            self.routing.refreshed_standard = Some(request);
+            self.routing.next = Some((request, Route::Standard));
             return true;
         }
-        self.routing.recover(
-            DdcRequest::Vcp(address),
-            error,
-            self.standard.is_some(),
-            self.raw.len(),
-        )
+        self.routing.refreshed_standard = None;
+        self.routing
+            .recover(request, error, self.standard.is_some(), self.raw.len())
     }
 
     fn recover_capabilities(&mut self, error: &DdcError) -> bool {

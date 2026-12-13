@@ -138,3 +138,31 @@ fn parse_failure_is_not_cached() {
     cache.get_or_read(&mut ddc).unwrap();
     assert_eq!(ddc.into_inner().offsets, expected_offsets);
 }
+
+#[test]
+fn unbounded_capabilities_stream_is_rejected_at_length_cap() {
+    struct InfiniteCapabilities;
+
+    impl DdcTransport for InfiniteCapabilities {
+        fn read_vcp(&mut self, address: Address) -> Result<VcpValue, DdcError> {
+            Err(DdcError::UnsupportedFeature { address })
+        }
+
+        fn write_vcp(&mut self, address: Address, _value: u16) -> Result<(), DdcError> {
+            Err(DdcError::UnsupportedFeature { address })
+        }
+
+        fn read_capabilities(&mut self, offset: u16) -> Result<CapabilityFragment, DdcError> {
+            Ok(CapabilityFragment {
+                offset,
+                data: vec![b' '; 32],
+            })
+        }
+    }
+
+    let mut ddc = DdcClient::new(InfiniteCapabilities);
+    assert!(matches!(
+        read_from_device_with_limit(&mut ddc, 64),
+        Err(OsdError::Ddc(DdcError::InvalidResponse(_)))
+    ));
+}

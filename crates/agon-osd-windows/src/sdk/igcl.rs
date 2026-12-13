@@ -92,14 +92,14 @@ impl IgclProvider {
         devices.truncate(count as usize);
 
         let mut displays = Vec::new();
-        for device in devices {
+        for (device_index, device) in devices.into_iter().enumerate() {
             let mut output_count = 0;
             // SAFETY: the adapter handle comes from IGCL and the count pointer is writable.
             let status = unsafe {
                 (self.enumerate_outputs)(device, &mut output_count, std::ptr::null_mut())
             };
             if let Err(error) = check(status, "ctlEnumerateDisplayOutputs(count)") {
-                diagnostic(format!("{PROVIDER} adapter {device:p}: {error}"));
+                diagnostic(format!("{PROVIDER} adapter {device_index}: {error}"));
                 continue;
             }
             let mut outputs = vec![std::ptr::null_mut(); output_count as usize];
@@ -109,22 +109,24 @@ impl IgclProvider {
                     (self.enumerate_outputs)(device, &mut output_count, outputs.as_mut_ptr())
                 };
                 if let Err(error) = check(status, "ctlEnumerateDisplayOutputs(list)") {
-                    diagnostic(format!("{PROVIDER} adapter {device:p}: {error}"));
+                    diagnostic(format!("{PROVIDER} adapter {device_index}: {error}"));
                     continue;
                 }
             }
             outputs.truncate(output_count as usize);
-            for output in outputs {
+            for (output_index, output) in outputs.into_iter().enumerate() {
                 let edid = match self.read_edid(output, diagnostic) {
                     Ok(Some(edid)) => edid,
                     Ok(None) => {
                         diagnostic(format!(
-                            "{PROVIDER} output {output:p}: missing EDID base block"
+                            "{PROVIDER} adapter {device_index} output {output_index}: missing EDID base block"
                         ));
                         continue;
                     }
                     Err(error) => {
-                        diagnostic(format!("{PROVIDER} output {output:p}: {error}"));
+                        diagnostic(format!(
+                            "{PROVIDER} adapter {device_index} output {output_index}: {error}"
+                        ));
                         continue;
                     }
                 };
@@ -132,11 +134,11 @@ impl IgclProvider {
                 key.copy_from_slice(&edid[..128]);
                 let Some(identity) = parse_edid(&edid) else {
                     diagnostic(format!(
-                        "{PROVIDER} output {output:p}: invalid EDID base block"
+                        "{PROVIDER} adapter {device_index} output {output_index}: invalid EDID base block"
                     ));
                     continue;
                 };
-                let location = format!("igcl:{output:p}");
+                let location = format!("igcl:{device_index}:{output_index}");
                 let info = DisplayInfo::new(
                     location.clone(),
                     identity.name.unwrap_or_else(|| location.clone()),
@@ -290,7 +292,7 @@ impl PacketTransport for IgclDisplay {
             });
         }
         let actual = request.data_size as usize;
-        if actual > response.len() {
+        if actual != response.len() {
             return Err(TransportError::UnexpectedEof("ctlI2CAccess(read)"));
         }
         response[..actual].copy_from_slice(&request.data[..actual]);
@@ -482,5 +484,28 @@ mod tests {
             check(-7, "ctlPanelDescriptorAccess"),
             Err(WindowsError::Call { code: -7, .. })
         ));
+    }
+
+    #[test]
+    fn short_read_is_rejected_as_unexpected_eof() {
+        unsafe extern "C" fn short_i2c(
+            _output: CtlDisplayOutputHandle,
+            request: *mut CtlI2cAccessArgs,
+        ) -> CtlResult {
+            // SAFETY: caller supplies a writable CtlI2cAccessArgs for this synchronous call.
+            unsafe { (*request).data_size = 2 };
+            0
+        }
+
+        let mut provider = provider();
+        Rc::get_mut(&mut provider).unwrap().i2c_access = short_i2c;
+        let mut display = IgclDisplay {
+            provider,
+            output: 101_usize as CtlDisplayOutputHandle,
+        };
+        assert_eq!(
+            display.read_packet(&mut [0; 11]),
+            Err(TransportError::UnexpectedEof("ctlI2CAccess(read)"))
+        );
     }
 }

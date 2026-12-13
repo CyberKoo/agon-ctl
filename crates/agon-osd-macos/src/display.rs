@@ -124,7 +124,7 @@ pub fn enumerate() -> Result<Vec<MacDisplay>, MacDisplayError> {
         let vendor_id = core_graphics::vendor_number(id);
         let model_id = core_graphics::model_number(id);
         let name = dictionary
-            .nested_string("DisplayProductName", "en_US")
+            .nested_string_or_any("DisplayProductName", "en_US")
             .unwrap_or_else(|| format!("{vendor_id:04x}:{model_id:04x}"));
         let info = DisplayInfo::new(
             id.to_string(),

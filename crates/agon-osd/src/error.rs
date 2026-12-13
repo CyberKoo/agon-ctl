@@ -18,6 +18,20 @@ pub enum DdcError {
     UnsupportedCapabilities,
 }
 
+impl DdcError {
+    /// Returns `true` when the display or channel reports that the requested feature or
+    /// capability is unsupported rather than failing with a transport or protocol error.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(
+            self,
+            Self::Unsupported { .. }
+                | Self::UnsupportedFeature { .. }
+                | Self::UnsupportedCapabilities
+                | Self::Transport(TransportError::UnsupportedFeature(_))
+        )
+    }
+}
+
 impl fmt::Display for DdcError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

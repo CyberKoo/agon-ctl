@@ -1,7 +1,7 @@
 use crate::cli::Command;
 use crate::output;
 use crate::platform::{NativeDisplay, PlatformError, enumerate};
-use agon_osd::{DdcError, Feature, Osd, OsdError};
+use agon_osd::{Feature, Osd, OsdError};
 use std::error::Error;
 use std::fmt;
 
@@ -23,11 +23,7 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
             let mut failures = 0;
             let capabilities = match osd.read_capabilities() {
                 Ok(capabilities) => Some(capabilities.clone()),
-                Err(OsdError::Ddc(
-                    DdcError::Unsupported { .. }
-                    | DdcError::UnsupportedFeature { .. }
-                    | DdcError::UnsupportedCapabilities,
-                )) => {
+                Err(OsdError::Ddc(error)) if error.is_unsupported() => {
                     eprintln!(
                         "warning: capability string unavailable; capabilities lists are empty"
                     );

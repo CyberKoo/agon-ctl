@@ -80,6 +80,22 @@ fn lookup_requires_a_unique_exact_id() {
 }
 
 #[test]
+fn embedded_nul_ids_round_trip_through_c_escaping_and_detect_collisions() {
+    let infos = [info("display\0id")];
+    assert_eq!(exact_index(&infos, "display\\0id").unwrap(), 0);
+    assert_eq!(
+        exact_index(&infos, "display\0id").unwrap_err().status,
+        crate::error::DISPLAY_NOT_FOUND
+    );
+
+    let colliding = [info("display\0id"), info("display\\0id")];
+    assert_eq!(
+        exact_index(&colliding, "display\\0id").unwrap_err().status,
+        crate::error::INTERNAL_ERROR
+    );
+}
+
+#[test]
 fn capability_caches_are_isolated_between_displays() {
     let (first, first_requests) = CapabilityTransport::new("(vcp(60(01)))");
     let (second, second_requests) = CapabilityTransport::new("(vcp(60(02)))");

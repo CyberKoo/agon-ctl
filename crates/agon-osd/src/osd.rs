@@ -77,7 +77,7 @@ impl<T: DdcTransport> Osd<T> {
     pub fn probe(&mut self, feature: Feature) -> Result<Option<VcpValue>, OsdError> {
         match self.ddc.read(feature.definition().address) {
             Ok(value) => Ok(Some(value)),
-            Err(DdcError::Unsupported { .. } | DdcError::UnsupportedFeature { .. }) => Ok(None),
+            Err(error) if error.is_unsupported() => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

@@ -71,21 +71,19 @@ pub trait DdcTransport {
     /// Prepares a subsequent read attempt without doing I/O. Multi-channel transports
     /// may select another eligible channel here, never midway through a transaction.
     fn recover_read(&mut self, _address: Address, error: &DdcError) -> bool {
-        !matches!(
-            error,
-            DdcError::Unsupported { .. }
-                | DdcError::UnsupportedFeature { .. }
-                | DdcError::Transport(TransportError::InvalidRequest(_))
-        )
+        !error.is_unsupported()
+            && !matches!(
+                error,
+                DdcError::Transport(TransportError::InvalidRequest(_))
+            )
     }
 
     fn recover_capabilities(&mut self, error: &DdcError) -> bool {
-        !matches!(
-            error,
-            DdcError::Unsupported { .. }
-                | DdcError::UnsupportedCapabilities
-                | DdcError::Transport(TransportError::InvalidRequest(_))
-        )
+        !error.is_unsupported()
+            && !matches!(
+                error,
+                DdcError::Transport(TransportError::InvalidRequest(_))
+            )
     }
 }
 

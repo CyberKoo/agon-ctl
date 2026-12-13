@@ -1,6 +1,7 @@
 use agon_osd_macos_sys::cf::{
-    CFDictionaryGetTypeID, CFDictionaryGetValue, CFGetTypeID, CFRelease, CFStringCreateWithCString,
-    CFStringGetCString, CFStringGetLength, CFStringGetMaximumSizeForEncoding, CFStringGetTypeID,
+    CFDictionaryGetCount, CFDictionaryGetKeysAndValues, CFDictionaryGetTypeID,
+    CFDictionaryGetValue, CFGetTypeID, CFRelease, CFStringCreateWithCString, CFStringGetCString,
+    CFStringGetLength, CFStringGetMaximumSizeForEncoding, CFStringGetTypeID,
 };
 use std::ffi::{CStr, c_char};
 
@@ -75,9 +76,40 @@ impl CfDictionary {
         string_from_dictionary(self.raw, key)
     }
 
-    pub(crate) fn nested_string(&self, key: &str, nested_key: &str) -> Option<String> {
+    pub(crate) fn nested_string_or_any(&self, key: &str, preferred_key: &str) -> Option<String> {
         let dictionary = typed_value(self.raw, key, unsafe { CFDictionaryGetTypeID() })?;
-        string_from_dictionary(dictionary, nested_key)
+        if let Some(value) =
+            string_from_dictionary(dictionary, preferred_key).filter(|value| !value.is_empty())
+        {
+            return Some(value);
+        }
+        // SAFETY: `dictionary` was dynamically verified as a CFDictionary above.
+        let count = unsafe { CFDictionaryGetCount(dictionary) };
+        let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
+        let mut keys = vec![std::ptr::null(); count];
+        let mut values = vec![std::ptr::null(); count];
+        // SAFETY: both buffers hold `count` pointers for `dictionary`'s entries.
+        unsafe {
+            CFDictionaryGetKeysAndValues(dictionary, keys.as_mut_ptr(), values.as_mut_ptr());
+        }
+        // SAFETY: CFStringGetTypeID takes no arguments and has no memory safety preconditions.
+        let string_type = unsafe { CFStringGetTypeID() };
+        let mut entries: Vec<(Option<String>, String)> = keys
+            .into_iter()
+            .zip(values)
+            .filter_map(|(k, v)| {
+                if v.is_null() || unsafe { CFGetTypeID(v) } != string_type {
+                    return None;
+                }
+                let text = string_value(v).filter(|text| !text.is_empty())?;
+                let key_text = (!k.is_null() && unsafe { CFGetTypeID(k) } == string_type)
+                    .then(|| string_value(k))
+                    .flatten();
+                Some((key_text, text))
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        entries.into_iter().next().map(|(_, text)| text)
     }
 }
 
@@ -175,5 +207,62 @@ mod tests {
         assert!(!raw.is_null());
         // SAFETY: this is an owned CF object; the constructor checks its dynamic type.
         assert!(unsafe { CfDictionary::from_created(raw) }.is_none());
+    }
+
+    #[test]
+    fn nested_string_or_any_falls_back_to_other_locales() {
+        #[link(name = "CoreFoundation", kind = "framework")]
+        unsafe extern "C" {
+            static kCFTypeDictionaryKeyCallBacks: std::ffi::c_void;
+            static kCFTypeDictionaryValueCallBacks: std::ffi::c_void;
+            fn CFDictionaryCreate(
+                allocator: CfRef,
+                keys: *const CfRef,
+                values: *const CfRef,
+                num_values: i64,
+                key_callbacks: *const std::ffi::c_void,
+                value_callbacks: *const std::ffi::c_void,
+            ) -> CfRef;
+        }
+
+        let zh_key = CfString::new("zh_CN").unwrap();
+        let zh_val = CfString::new("AG326UZD2").unwrap();
+        let inner_keys = [zh_key.raw()];
+        let inner_vals = [zh_val.raw()];
+        // SAFETY: valid CFString key/value arrays and standard CFType dictionary callbacks.
+        let inner_raw = unsafe {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                inner_keys.as_ptr(),
+                inner_vals.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        };
+        let inner = unsafe { CfDictionary::from_created(inner_raw) }.unwrap();
+
+        let outer_key = CfString::new("DisplayProductName").unwrap();
+        let outer_keys = [outer_key.raw()];
+        let outer_vals = [inner.raw];
+        // SAFETY: valid CFString key and CFDictionary value arrays.
+        let outer_raw = unsafe {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                outer_keys.as_ptr(),
+                outer_vals.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks,
+                &kCFTypeDictionaryValueCallBacks,
+            )
+        };
+        let outer = unsafe { CfDictionary::from_created(outer_raw) }.unwrap();
+
+        assert_eq!(
+            outer
+                .nested_string_or_any("DisplayProductName", "en_US")
+                .as_deref(),
+            Some("AG326UZD2")
+        );
     }
 }

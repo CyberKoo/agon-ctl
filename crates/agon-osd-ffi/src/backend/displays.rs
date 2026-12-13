@@ -34,7 +34,10 @@ impl<T: DdcTransport> Displays<T> {
 }
 
 fn exact_index(infos: &[DisplayInfo], id: &str) -> Result<usize, ApiError> {
-    let mut matches = infos.iter().enumerate().filter(|(_, info)| info.id() == id);
+    let mut matches = infos
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| crate::escape_nul(info.id()) == id);
     let index = matches.next().map(|(index, _)| index).ok_or_else(|| {
         ApiError::new(
             crate::error::DISPLAY_NOT_FOUND,

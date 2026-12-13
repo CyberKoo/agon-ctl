@@ -42,7 +42,7 @@ FFI 会话在专用工作线程中创建、使用和销毁这些对象。
 1. 通过 `CoreDisplay_DisplayCreateInfoDictionary` 取得信息字典。
 2. 读取 `IODisplayLocation` 作为后续 IOKit 匹配键。
 3. 通过 CoreGraphics 取得厂商 ID、型号 ID 和序列号。
-4. 优先读取 `DisplayProductName` 的 `en_US` 名称，缺失时使用 `厂商:型号` 格式。
+4. 优先读取 `DisplayProductName` 的 `en_US` 名称，缺失时回退到该字典中其他语言区域的有效名称，仍缺失时使用 `厂商:型号` 格式。
 5. 使用显示器 ID 的十进制字符串作为 `DisplayInfo.id`。
 
 缺少信息字典或 `IODisplayLocation` 时跳过该记录。

@@ -87,14 +87,14 @@ impl NvProvider {
         let status = unsafe { (self.enum_gpus)(gpus.as_mut_ptr(), &mut count) };
         check(status, "NvAPI_EnumPhysicalGPUs")?;
         let mut displays = Vec::new();
-        for gpu in gpus.into_iter().take(count as usize) {
+        for (gpu_index, gpu) in gpus.into_iter().take(count as usize).enumerate() {
             let mut display_count = 0;
             // SAFETY: a null list queries the number of connected display IDs.
             let status = unsafe {
                 (self.connected_displays)(gpu, std::ptr::null_mut(), &mut display_count, 0)
             };
             if let Err(error) = check(status, "NvAPI_GPU_GetConnectedDisplayIds(count)") {
-                diagnostic(format!("{PROVIDER} GPU {gpu:p}: {error}"));
+                diagnostic(format!("{PROVIDER} GPU {gpu_index}: {error}"));
                 continue;
             }
             let mut ids = vec![
@@ -110,7 +110,7 @@ impl NvProvider {
                     (self.connected_displays)(gpu, ids.as_mut_ptr(), &mut display_count, 0)
                 };
                 if let Err(error) = check(status, "NvAPI_GPU_GetConnectedDisplayIds(list)") {
-                    diagnostic(format!("{PROVIDER} GPU {gpu:p}: {error}"));
+                    diagnostic(format!("{PROVIDER} GPU {gpu_index}: {error}"));
                     continue;
                 }
             }
@@ -140,7 +140,7 @@ impl NvProvider {
                 };
                 let mut key = [0; 128];
                 key.copy_from_slice(&edid.edid_data[..128]);
-                let location = format!("nvapi:{:p}:{}", gpu, id.display_id);
+                let location = format!("nvapi:{gpu_index}:{}", id.display_id);
                 let info = DisplayInfo::new(
                     location.clone(),
                     identity.name.unwrap_or_else(|| location.clone()),
@@ -240,7 +240,7 @@ impl PacketTransport for NvDisplay {
             });
         }
         let actual = request.data_size as usize;
-        if actual > response.len() {
+        if actual != response.len() {
             return Err(TransportError::UnexpectedEof("NvAPI_I2CRead"));
         }
         Ok(())
@@ -501,5 +501,29 @@ mod tests {
         });
         drop(provider);
         assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn short_read_is_rejected_as_unexpected_eof() {
+        unsafe extern "C" fn short_i2c(
+            _gpu: NvPhysicalGpuHandle,
+            request: *mut NvI2cInfoV3,
+        ) -> NvStatus {
+            // SAFETY: caller supplies a writable NvI2cInfoV3 for this synchronous call.
+            unsafe { (*request).data_size = 2 };
+            NVAPI_OK
+        }
+
+        let mut provider = provider();
+        Rc::get_mut(&mut provider).unwrap().i2c_read = short_i2c;
+        let mut display = NvDisplay {
+            provider,
+            gpu: 9_usize as NvPhysicalGpuHandle,
+            output_id: 1,
+        };
+        assert_eq!(
+            display.read_packet(&mut [0; 11]),
+            Err(TransportError::UnexpectedEof("NvAPI_I2CRead"))
+        );
     }
 }
