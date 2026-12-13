@@ -558,6 +558,7 @@ fn maximum_selected_named_value_lists_own_strings_and_validate_inputs() {
     };
     let hdr = index_of(Feature::HdrMode);
     let light_fx_mode = index_of(Feature::LightFxMode);
+    let eco_mode = index_of(Feature::EcoMode);
     let display_scaling = index_of(Feature::DisplayScaling);
     let mut error = ptr::null_mut();
     let mut first = ptr::null_mut();
@@ -606,6 +607,30 @@ fn maximum_selected_named_value_lists_own_strings_and_validate_inputs() {
         );
         assert!(named.name.is_null());
         assert_eq!(named.value, 0);
+        agon_named_value_list_destroy(first);
+        first = ptr::null_mut();
+
+        assert_eq!(
+            agon_feature_named_values(eco_mode, 6, &mut first, &mut error),
+            OK
+        );
+        assert!(error.is_null());
+        assert_eq!(agon_named_value_list_count(first), 7);
+        assert_eq!(agon_named_value_list_get(first, 6, &mut named), OK);
+        assert_eq!(CStr::from_ptr(named.name).to_str().unwrap(), "reading");
+        assert_eq!(named.value, 6);
+        agon_named_value_list_destroy(first);
+        first = ptr::null_mut();
+
+        assert_eq!(
+            agon_feature_named_values(eco_mode, 7, &mut first, &mut error),
+            OK
+        );
+        assert!(error.is_null());
+        assert_eq!(agon_named_value_list_count(first), 8);
+        assert_eq!(agon_named_value_list_get(first, 7, &mut named), OK);
+        assert_eq!(CStr::from_ptr(named.name).to_str().unwrap(), "uniformity");
+        assert_eq!(named.value, 7);
         agon_named_value_list_destroy(first);
         first = ptr::null_mut();
 

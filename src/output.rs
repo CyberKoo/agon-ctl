@@ -43,6 +43,9 @@ pub(crate) fn features() {
         match definition.domain {
             ValueDomain::Number => println!("number"),
             ValueDomain::Named(values) => println!("{}", joined_names(values)),
+            ValueDomain::NamedUpToMaximum(values) => {
+                println!("{} (up to max)", joined_names(values));
+            }
             ValueDomain::NamedByMaximum(selector) => {
                 let values = selector
                     .variants()

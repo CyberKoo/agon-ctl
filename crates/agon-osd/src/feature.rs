@@ -189,7 +189,9 @@ impl Feature {
                 Some(Maximum),
             ),
             Self::DcbMode => named("dcb-mode", Address::f8e1(0x08), DCB_MODE, None),
-            Self::EcoMode => named("eco-mode", Address::f8e1(0x11), ECO_MODE, None),
+            Self::EcoMode => {
+                named_up_to_maximum("eco-mode", Address::f8e1(0x11), ECO_MODE, Some(Maximum))
+            }
             Self::LowBlueMode => named("low-blue-mode", Address::f8e1(0x59), LOW_BLUE_MODE, None),
             Self::LowInputLag => numeric("low-input-lag", Address::f8e1(0x55), None),
             Self::ShadowControl => numeric("shadow-control", Address::f8e1(0x58), None),
@@ -200,12 +202,7 @@ impl Feature {
                 NamedValueSelector::LightFxMode,
                 Some(Maximum),
             ),
-            Self::DialPoint => named(
-                "dial-point",
-                Address::f8e1(0x5A),
-                SWITCH_FLAG,
-                Some(Maximum),
-            ),
+            Self::DialPoint => named("dial-point", Address::f8e1(0x5A), SWITCH_FLAG, None),
             Self::FrameCounter => named("frame-counter", Address::f8e1(0x5B), FRAME_COUNTER, None),
             Self::SaturationRed => numeric("saturation-red", Address::f8e1(0x71), None),
             Self::SaturationYellow => numeric("saturation-yellow", Address::f8e1(0x72), None),
@@ -258,19 +255,19 @@ impl Feature {
             Self::MultiLogoProtection => named(
                 "multi-logo-protection",
                 Address::e2a0(0x4C),
-                MULTI_LOGO_PROTECTION,
+                OLED_PROTECTION_LEVEL,
                 Some(CapabilityList),
             ),
             Self::BoundaryDimmer => named(
                 "boundary-dimmer",
                 Address::e2a0(0x4D),
-                DIMMER,
+                OLED_PROTECTION_LEVEL,
                 Some(CapabilityList),
             ),
             Self::TaskbarDimmer => named(
                 "taskbar-dimmer",
                 Address::e2a0(0x4E),
-                DIMMER,
+                OLED_PROTECTION_LEVEL,
                 Some(CapabilityList),
             ),
             Self::AdaptiveSync => named(
@@ -388,6 +385,20 @@ const fn named(
     }
 }
 
+const fn named_up_to_maximum(
+    name: &'static str,
+    address: Address,
+    values: &'static [NamedValue],
+    support_path: Option<SupportPath>,
+) -> FeatureDefinition {
+    FeatureDefinition {
+        name,
+        address,
+        domain: ValueDomain::NamedUpToMaximum(values),
+        support_path,
+    }
+}
+
 const fn named_by_maximum(
     name: &'static str,
     address: Address,
@@ -425,6 +436,13 @@ mod tests {
                 def.name
             );
             assert_eq!(Feature::from_name(def.name), Some(feature));
+            if let ValueDomain::NamedUpToMaximum(values) = def.domain {
+                assert!(
+                    values.windows(2).all(|pair| pair[0].value < pair[1].value),
+                    "NamedUpToMaximum values must be strictly ascending for {}",
+                    def.name
+                );
+            }
         }
     }
 }

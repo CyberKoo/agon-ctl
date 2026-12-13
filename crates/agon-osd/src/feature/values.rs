@@ -512,7 +512,7 @@ pub(super) const SCREEN_SAVER: &[NamedValue] = &[
     },
 ];
 
-pub(super) const MULTI_LOGO_PROTECTION: &[NamedValue] = &[
+pub(super) const OLED_PROTECTION_LEVEL: &[NamedValue] = &[
     NamedValue {
         name: "off",
         value: 0,

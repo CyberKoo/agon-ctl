@@ -50,7 +50,7 @@ mod tests {
             Feature::AudioOutput,
             Feature::DaisyChain,
         ];
-        const PATH_B: &[Feature] = &[Feature::HdrMode, Feature::LightFxMode, Feature::DialPoint];
+        const PATH_B: &[Feature] = &[Feature::HdrMode, Feature::LightFxMode, Feature::EcoMode];
 
         for feature in Feature::ALL.iter().copied() {
             let expected = if PATH_A.contains(&feature) {

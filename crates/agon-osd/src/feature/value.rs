@@ -59,6 +59,8 @@ impl NamedValueSelector {
 pub enum ValueDomain {
     Number,
     Named(&'static [NamedValue]),
+    /// Static table ordered by ascending `value`, truncated to entries with `value <= maximum`.
+    NamedUpToMaximum(&'static [NamedValue]),
     NamedByMaximum(NamedValueSelector),
 }
 
@@ -89,6 +91,10 @@ impl FeatureDefinition {
         match self.domain {
             ValueDomain::Number => &[],
             ValueDomain::Named(values) => values,
+            ValueDomain::NamedUpToMaximum(values) => {
+                let len = values.partition_point(|entry| entry.value <= maximum);
+                &values[..len]
+            }
             ValueDomain::NamedByMaximum(selector) => selector.values(maximum),
         }
     }
@@ -259,6 +265,68 @@ mod tests {
         assert!(definition.named_values(17).is_empty());
         assert!(definition.parse_value_for_maximum("static", 11).is_err());
         assert_eq!(definition.parse_value_for_maximum("3", 11), Ok(3));
+    }
+
+    #[test]
+    fn oled_protection_dimmers_share_five_level_table_while_spotlight_and_nightsight_keep_four() {
+        for feature in [
+            Feature::MultiLogoProtection,
+            Feature::BoundaryDimmer,
+            Feature::TaskbarDimmer,
+        ] {
+            let def = feature.definition();
+            let values = def.named_values(0);
+            assert_eq!(
+                values
+                    .iter()
+                    .map(|entry| (entry.name, entry.value))
+                    .collect::<Vec<_>>(),
+                [
+                    ("off", 0),
+                    ("level1", 1),
+                    ("level2", 2),
+                    ("level3", 3),
+                    ("level4", 4),
+                ],
+                "{feature}"
+            );
+            assert_eq!(def.parse_value_for_maximum("level2", 0), Ok(2));
+            assert_eq!(def.parse_value_for_maximum("4", 0), Ok(4));
+        }
+
+        for feature in [Feature::Spotlight, Feature::NightSight] {
+            let values = feature.definition().named_values(0);
+            assert_eq!(
+                values
+                    .iter()
+                    .map(|entry| (entry.name, entry.value))
+                    .collect::<Vec<_>>(),
+                [("off", 0), ("low", 1), ("medium", 2), ("strong", 3)],
+                "{feature}"
+            );
+        }
+    }
+
+    #[test]
+    fn eco_mode_truncates_named_values_by_maximum_and_keeps_numeric_escape_hatch() {
+        let def = Feature::EcoMode.definition();
+        assert_eq!(def.named_values(0).len(), 1);
+        assert_eq!(def.named_values(0)[0].name, "standard");
+
+        let max_six = def.named_values(6);
+        assert_eq!(max_six.len(), 7);
+        assert_eq!(max_six.last().unwrap().name, "reading");
+        assert_eq!(def.value_name_for_maximum(6, 6), Some("reading"));
+        assert_eq!(def.value_name_for_maximum(7, 6), None);
+        assert!(def.parse_value_for_maximum("uniformity", 6).is_err());
+        assert_eq!(def.parse_value_for_maximum("7", 6), Ok(7));
+
+        for max in [7, 10] {
+            let all = def.named_values(max);
+            assert_eq!(all.len(), 8);
+            assert_eq!(all.last().unwrap().name, "uniformity");
+            assert_eq!(def.parse_value_for_maximum("uniformity", max), Ok(7));
+        }
     }
 
     #[test]

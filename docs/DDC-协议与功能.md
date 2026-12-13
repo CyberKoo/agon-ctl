@@ -92,7 +92,7 @@
 功能值分为两类：
 
 - `Number`：接受十进制或 `0x` 开头的十六进制 `u16` 数值，纯数值写入以显示器报告的最大值为上限。
-- `Named`：接受功能表中的名称或完整 `u16` 数值。名称比较会去除首尾空白、转换为 ASCII 小写，并把下划线转换为连字符。静态功能共用固定表；HDR 和 LightFXMode 使用显示器回报的 `maximum` 选择名称表。
+- `Named`：接受功能表中的名称或完整 `u16` 数值。名称比较会去除首尾空白、转换为 ASCII 小写，并把下划线转换为连字符。静态功能共用固定表；HDR 和 LightFXMode 使用显示器回报的 `maximum` 选择名称表，`eco-mode` 按显示器回报的 `maximum` 裁剪上限（仅保留 `value <= maximum` 的项）。
 
 主要错误类型如下：
 
@@ -129,9 +129,9 @@
 | `overdrive` | `F8:E1:51` | `off=0`、`weak=1`、`medium=2`、`strong=3`、`boost=4` |
 | `hdr-mode` | `F8:E1:52` | 按 `maximum` 动态命名，见 §8.1 |
 | `dcb-mode` | `F8:E1:08` | `off=0`、`full-enhance=33`、`nature-skin=34`、`sky-blue=35`、`green-field=36`、`auto-detect=37`、`demo=38` |
-| `eco-mode` | `F8:E1:11` | `standard=0`、`text=1`、`internet=2`、`game=3`、`movie=4`、`sport=5`、`reading=6`、`uniformity=7` |
+| `eco-mode` | `F8:E1:11` | `standard=0`、`text=1`、`internet=2`、`game=3`、`movie=4`、`sport=5`、`reading=6`、`uniformity=7`（按 `maximum` 裁剪上限：`value <= maximum`） |
 | `low-blue-mode` | `F8:E1:59` | `off=0`、`multimedia=1`、`internet=2`、`office=3`、`reading=4` |
-| `low-input-lag` | `F8:E1:55` | 数值；上游取值名称仍待确认 |
+| `low-input-lag` | `F8:E1:55` | 数值；G-Menu 3.38.0 未暴露该功能，无命名取值表 |
 | `shadow-control` | `F8:E1:58` | 数值 |
 | `light-fx` | `F8:E1:60` | `off=0`、`low=1`、`medium=2`、`strong=3` |
 | `light-fx-mode` | `F8:E1:61` | 按 `maximum` 动态命名，见 §8.2 |
@@ -156,8 +156,8 @@
 | `pixel-orbiting` | `E2:A0:34` | `off=0`、`weak=1`、`medium=2`、`strong=3`、`strongest=4` |
 | `screen-saver` | `E2:A0:35` | `off=0`、`on=1`、`slow=2`、`fast=3` |
 | `multi-logo-protection` | `E2:A0:4C` | `off=0`、`level1=1`、`level2=2`、`level3=3`、`level4=4` |
-| `boundary-dimmer` | `E2:A0:4D` | `off=0`、`low=1`、`medium=2`、`strong=3` |
-| `taskbar-dimmer` | `E2:A0:4E` | `off=0`、`low=1`、`medium=2`、`strong=3` |
+| `boundary-dimmer` | `E2:A0:4D` | `off=0`、`level1=1`、`level2=2`、`level3=3`、`level4=4` |
+| `taskbar-dimmer` | `E2:A0:4E` | `off=0`、`level1=1`、`level2=2`、`level3=3`、`level4=4` |
 | `adaptive-sync` | `E2:A0:40` | `off=0`、`on=1` |
 | `auto-warning` | `E2:A0:43` | `off=0`、`on=1` |
 | `lea` | `E2:A0:46` | `off=0`、`on=1` |
@@ -174,9 +174,14 @@
 
 功能可用性由显示器固件和当前通道决定，实际能力通过读取或 `capabilities` 探测确认。命令显示的 `capabilities` 列表直接来自设备能力串，与本节名称表相互独立。
 
-## 8. 按 maximum 选择的命名值
+关于已知固件和 G-Menu 行为差异的补充说明：
 
-HDR 和 LightFXMode 的多套名称表、选择条件及候选值统一由核心库维护。`features` 按条件列出全部变体；`get` 和 `capabilities` 使用本次读取的 `maximum` 显示当前值名称；`set` 使用写入前预读的同一个 `maximum` 解析名称。直接输入的 `u16` 数值绕过名称表，仍按命名功能的规则原样下发。
+- `input-source`：部分固件（如 AG326UZD2 的 USB-C 输入）在能力串中声明 `usb-c1=21 (0x15)`，但读回当前值可能返回 `16 (0x10)` 且 `maximum=18`。核心库与 G-Menu 一致，不做别名改写，写入仍按能力串码值发送。
+- `dial-point` 与 `low-blue-mode`：G-Menu 对这两项分别固定为 `0/1` 与 `0..4`，设备上报更大的 `maximum`（如 `2`、`5`）不代表存在额外命名档位。
+
+## 8. 按 maximum 选择或裁剪的命名值
+
+HDR 和 LightFXMode 的多套名称表、选择条件及候选值，以及 `eco-mode` 按 `value <= maximum` 裁剪上限的规则，统一由核心库维护。`features` 按条件列出全部变体或上限规则；`get` 和 `capabilities` 使用本次读取的 `maximum` 显示当前值名称；`set` 使用写入前预读的同一个 `maximum` 解析名称。直接输入的 `u16` 数值绕过名称表，仍按命名功能的规则原样下发。
 
 ### 8.1 HDR
 
