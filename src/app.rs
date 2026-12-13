@@ -40,9 +40,7 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
                     Ok(Some(value)) => {
                         let values = capabilities
                             .as_ref()
-                            .and_then(|capabilities| {
-                                capabilities.listed_values(feature.definition().address)
-                            })
+                            .and_then(|capabilities| capabilities.listed_values_for(*feature))
                             .unwrap_or(&[]);
                         output::capability_value(*feature, value, values);
                         supported += 1;

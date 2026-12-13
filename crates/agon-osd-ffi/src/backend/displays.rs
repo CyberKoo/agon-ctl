@@ -36,7 +36,7 @@ fn exact_index<'a>(
     let mut matches = infos
         .into_iter()
         .enumerate()
-        .filter(|(_, info)| crate::escape_nul(info.id()) == id);
+        .filter(|(_, info)| crate::abi::escape_nul(info.id()) == id);
     let index = matches.next().map(|(index, _)| index).ok_or_else(|| {
         ApiError::new(
             crate::error::DISPLAY_NOT_FOUND,

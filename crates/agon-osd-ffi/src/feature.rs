@@ -1,5 +1,5 @@
+use crate::abi::{AgonError, AgonStatus, c_string, call, initialize, initialize_ptr};
 use crate::error::{ApiError, INVALID_ARGUMENT};
-use crate::{AgonError, AgonStatus, c_string, call, initialize};
 use agon_osd::{Feature, SupportPath};
 use std::ffi::{CString, c_char};
 use std::ptr;
@@ -134,10 +134,7 @@ pub unsafe extern "C" fn agon_feature_named_values(
     // SAFETY: caller supplies writable output storage and follows the error contract.
     unsafe {
         call(out_error, || {
-            if out_values.is_null() {
-                return Err(ApiError::new(INVALID_ARGUMENT, "list output is NULL"));
-            }
-            out_values.write(ptr::null_mut());
+            initialize_ptr(out_values, "list output is NULL")?;
             let definition = Feature::ALL
                 .get(feature_index)
                 .map(|feature| feature.definition())

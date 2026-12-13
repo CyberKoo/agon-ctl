@@ -1,4 +1,5 @@
 use crate::{Address, DdcError, VcpValue};
+use std::ops::RangeInclusive;
 
 const DDC_SOURCE_ADDRESS: u8 = 0x51;
 const DDC_DESTINATION_ADDRESS: u8 = 0x6E;
@@ -24,13 +25,13 @@ pub(crate) struct RequestPacket {
 impl RequestPacket {
     pub(crate) fn read(address: Address) -> Self {
         let mut body = [0; 6];
-        let body_len = address.encode_read(&mut body);
+        let body_len = encode_read(address, &mut body);
         Self::new(body, body_len)
     }
 
     pub(crate) fn write(address: Address, value: u16) -> Self {
         let mut body = [0; 6];
-        let body_len = address.encode_write(value, &mut body);
+        let body_len = encode_write(address, value, &mut body);
         Self::new(body, body_len)
     }
 
@@ -61,10 +62,40 @@ impl RequestPacket {
     }
 }
 
-pub(crate) fn decode_response(
-    address: Address,
-    response: &[u8; VCP_RESPONSE_SIZE],
-) -> Result<VcpValue, DdcError> {
+fn encode_address(address: Address, body: &mut [u8; 6]) -> usize {
+    match address {
+        Address::Standard(code) => {
+            body[1] = code;
+            2
+        }
+        Address::Extended { prefix, code } => {
+            body[1] = prefix[0];
+            body[2] = prefix[1];
+            body[3] = code;
+            4
+        }
+    }
+}
+
+fn encode_read(address: Address, body: &mut [u8; 6]) -> usize {
+    body[0] = 0x01;
+    encode_address(address, body)
+}
+
+fn encode_write(address: Address, value: u16, body: &mut [u8; 6]) -> usize {
+    body[0] = 0x03;
+    let len = encode_address(address, body);
+    let [high, low] = value.to_be_bytes();
+    body[len] = high;
+    body[len + 1] = low;
+    len + 2
+}
+
+fn validate_reply_frame(
+    response: &[u8],
+    expected_length: RangeInclusive<u8>,
+    length_error: &'static str,
+) -> Result<u8, DdcError> {
     if response[0] != DDC_REPLY_ADDRESS {
         return Err(DdcError::InvalidResponse(
             "invalid DDC response source address",
@@ -76,16 +107,29 @@ pub(crate) fn decode_response(
         ));
     }
     let payload_length = response[1] & 0x7F;
-    if payload_length != VCP_REPLY_LENGTH {
-        return Err(DdcError::InvalidResponse("unexpected VCP response length"));
+    if !expected_length.contains(&payload_length) {
+        return Err(DdcError::InvalidResponse(length_error));
     }
-
-    let checksum = response
+    let packet_length = usize::from(payload_length) + 3;
+    if response[..packet_length]
         .iter()
-        .fold(0x50_u8, |checksum, byte| checksum ^ byte);
-    if checksum != 0 {
+        .fold(0x50_u8, |checksum, byte| checksum ^ byte)
+        != 0
+    {
         return Err(DdcError::ChecksumMismatch);
     }
+    Ok(payload_length)
+}
+
+pub(crate) fn decode_response(
+    address: Address,
+    response: &[u8; VCP_RESPONSE_SIZE],
+) -> Result<VcpValue, DdcError> {
+    validate_reply_frame(
+        response,
+        VCP_REPLY_LENGTH..=VCP_REPLY_LENGTH,
+        "unexpected VCP response length",
+    )?;
     if response[2] != 0x02 {
         return Err(DdcError::InvalidResponse("unexpected VCP response opcode"));
     }
@@ -115,30 +159,11 @@ pub(crate) fn decode_capabilities_response(
     expected_offset: u16,
     response: &[u8; CAPABILITIES_RESPONSE_SIZE],
 ) -> Result<CapabilityFragment, DdcError> {
-    if response[0] != DDC_REPLY_ADDRESS {
-        return Err(DdcError::InvalidResponse(
-            "invalid DDC response source address",
-        ));
-    }
-    if response[1] & 0x80 == 0 {
-        return Err(DdcError::InvalidResponse(
-            "invalid DDC response length flag",
-        ));
-    }
-    let payload_length = response[1] & 0x7F;
-    if !(CAPABILITIES_MIN_REPLY_LENGTH..=CAPABILITIES_MAX_REPLY_LENGTH).contains(&payload_length) {
-        return Err(DdcError::InvalidResponse(
-            "unexpected capabilities response length",
-        ));
-    }
-    let packet_length = usize::from(payload_length) + 3;
-    if response[..packet_length]
-        .iter()
-        .fold(0x50_u8, |checksum, byte| checksum ^ byte)
-        != 0
-    {
-        return Err(DdcError::ChecksumMismatch);
-    }
+    let payload_length = validate_reply_frame(
+        response,
+        CAPABILITIES_MIN_REPLY_LENGTH..=CAPABILITIES_MAX_REPLY_LENGTH,
+        "unexpected capabilities response length",
+    )?;
     if response[2] != CAPABILITIES_REPLY_OPCODE {
         return Err(DdcError::InvalidResponse(
             "unexpected capabilities response opcode",
@@ -159,6 +184,38 @@ pub(crate) fn decode_capabilities_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Standard address read: body = [0x01, VCP code], length 2.
+    #[test]
+    fn standard_read_body_is_two_bytes() {
+        let mut body = [0; 6];
+        assert_eq!(encode_read(Address::Standard(0x60), &mut body), 2);
+        assert_eq!(&body[..2], &[0x01, 0x60]);
+    }
+
+    /// Standard address write: body = [0x03, VCP code, high byte, low byte], length 4.
+    #[test]
+    fn standard_write_body_is_four_bytes() {
+        let mut body = [0; 6];
+        assert_eq!(encode_write(Address::Standard(0x10), 0x0123, &mut body), 4);
+        assert_eq!(&body[..4], &[0x03, 0x10, 0x01, 0x23]);
+    }
+
+    /// Extended address read: body = [0x01, prefix 1, prefix 2, subcode], length 4.
+    #[test]
+    fn extended_read_body_is_four_bytes() {
+        let mut body = [0; 6];
+        assert_eq!(encode_read(Address::e2a0(0x20), &mut body), 4);
+        assert_eq!(&body[..4], &[0x01, 0xE2, 0xA0, 0x20]);
+    }
+
+    /// Extended address write: body = [0x03, prefix 1, prefix 2, subcode, high byte, low byte], length 6.
+    #[test]
+    fn extended_write_body_is_six_bytes() {
+        let mut body = [0; 6];
+        assert_eq!(encode_write(Address::f8e1(0x12), 0x0002, &mut body), 6);
+        assert_eq!(&body[..6], &[0x03, 0xF8, 0xE1, 0x12, 0x00, 0x02]);
+    }
 
     /// Standard read frames encode the VCP address in the request body and append the checksum.
     #[test]

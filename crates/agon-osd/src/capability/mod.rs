@@ -27,4 +27,8 @@ impl DeviceCapabilities {
     pub fn listed_values(&self, address: Address) -> Option<&[u8]> {
         self.values.get(&address).map(Vec::as_slice)
     }
+
+    pub fn listed_values_for(&self, feature: crate::Feature) -> Option<&[u8]> {
+        self.listed_values(feature.definition().address)
+    }
 }

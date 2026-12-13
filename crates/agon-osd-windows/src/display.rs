@@ -6,8 +6,6 @@ use agon_osd::{Address, DdcError, DdcTransport, DisplayInfo, VcpValue};
 
 pub struct WindowsDisplay {
     info: DisplayInfo,
-    edid: Option<[u8; 128]>,
-    provider: Provider,
     channels: Channels<dxva2::Dxva2Display, RawDisplay>,
 }
 
@@ -15,7 +13,17 @@ impl WindowsDisplay {
     pub fn info(&self) -> &DisplayInfo {
         &self.info
     }
+}
 
+/// Discovery-only wrapper holding transient identity evidence until cross-provider merging completes.
+pub(crate) struct CandidateDisplay {
+    info: DisplayInfo,
+    edid: Option<[u8; 128]>,
+    provider: Provider,
+    channels: Channels<dxva2::Dxva2Display, RawDisplay>,
+}
+
+impl CandidateDisplay {
     pub(crate) fn from_standard(display: dxva2::Dxva2Display) -> Self {
         Self {
             info: display.info().clone(),
@@ -26,11 +34,7 @@ impl WindowsDisplay {
     }
 
     pub(crate) fn from_raw(display: DiscoveredDisplay) -> Self {
-        let provider = match &display.raw {
-            RawDisplay::Intel(_) => Provider::Intel,
-            RawDisplay::Amd(_) => Provider::Amd,
-            RawDisplay::Nvidia(_) => Provider::Nvidia,
-        };
+        let provider = display.raw.provider();
         Self {
             info: display.info,
             edid: Some(display.edid),
@@ -49,8 +53,12 @@ impl WindowsDisplay {
 
     pub(crate) fn merge(&mut self, display: Self) {
         self.channels.merge(display.channels);
-        if self.edid.is_none() {
-            self.edid = display.edid;
+    }
+
+    pub(crate) fn into_display(self) -> WindowsDisplay {
+        WindowsDisplay {
+            info: self.info,
+            channels: self.channels,
         }
     }
 }

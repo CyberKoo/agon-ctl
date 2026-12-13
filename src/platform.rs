@@ -14,7 +14,7 @@ pub(crate) fn enumerate() -> Result<Vec<NativeDisplay>, PlatformError> {
     }
     #[cfg(target_os = "macos")]
     {
-        agon_osd_macos::enumerate()
+        agon_osd_macos::enumerate_with_diagnostics(|warning| eprintln!("warning: {warning}"))
     }
     #[cfg(target_os = "windows")]
     {

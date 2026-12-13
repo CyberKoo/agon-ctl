@@ -72,7 +72,7 @@ impl Backend for NativeBackend {
         let osd = self.displays.display(id)?;
         let capabilities = osd.read_capabilities()?;
         Ok(capabilities
-            .listed_values(feature.definition().address)
+            .listed_values_for(feature)
             .unwrap_or(&[])
             .to_vec())
     }

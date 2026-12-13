@@ -1,5 +1,3 @@
-use crate::Feature;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SupportPath {
     CapabilityList,
@@ -15,46 +13,10 @@ impl SupportPath {
     }
 }
 
-impl Feature {
-    pub const fn support_path(self) -> Option<SupportPath> {
-        match self {
-            Self::ColorPreset
-            | Self::InputSource
-            | Self::DisplayScaling
-            | Self::GameMode
-            | Self::Gamma
-            | Self::Overdrive
-            | Self::ColorGamut
-            | Self::LocalDimming
-            | Self::ShadowBoost
-            | Self::SharpShooterSize
-            | Self::PixelOrbiting
-            | Self::ScreenSaver
-            | Self::MultiLogoProtection
-            | Self::BoundaryDimmer
-            | Self::TaskbarDimmer
-            | Self::AdaptiveSync
-            | Self::AutoWarning
-            | Self::Lea
-            | Self::ThermalProtection
-            | Self::AutoPixelRefresh
-            | Self::RaceAssist
-            | Self::Spotlight
-            | Self::NightSight
-            | Self::ClearSight
-            | Self::LifeGlow
-            | Self::AutoVision
-            | Self::AudioOutput
-            | Self::DaisyChain => Some(SupportPath::CapabilityList),
-            Self::HdrMode | Self::LightFxMode | Self::DialPoint => Some(SupportPath::Maximum),
-            _ => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Feature;
 
     #[test]
     fn support_paths_match_the_per_feature_report_classification() {

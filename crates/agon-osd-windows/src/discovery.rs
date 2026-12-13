@@ -1,5 +1,6 @@
+use crate::display::CandidateDisplay;
 use crate::identity::merge_groups;
-use crate::{WindowsDisplay, WindowsError, dxva2};
+use crate::{WindowsDisplay, WindowsError, dxva2, sdk};
 
 /// Enumerates displays without emitting recoverable diagnostics.
 pub fn enumerate() -> Result<Vec<WindowsDisplay>, WindowsError> {
@@ -10,53 +11,48 @@ pub fn enumerate() -> Result<Vec<WindowsDisplay>, WindowsError> {
 pub fn enumerate_with_diagnostics(
     mut diagnostic: impl FnMut(String),
 ) -> Result<Vec<WindowsDisplay>, WindowsError> {
-    let provider_results = [
+    let standard = (
+        "dxva2",
+        dxva2::enumerate().map(|standard| {
+            standard
+                .into_iter()
+                .map(CandidateDisplay::from_standard)
+                .collect::<Vec<_>>()
+        }),
+    );
+    let raw = sdk::enumerate_providers(&mut diagnostic).map(|(provider, result)| {
         (
-            "dxva2",
-            dxva2::enumerate().map(|standard| {
-                standard
+            provider,
+            result.map(|displays| {
+                displays
                     .into_iter()
-                    .map(WindowsDisplay::from_standard)
+                    .map(CandidateDisplay::from_raw)
                     .collect::<Vec<_>>()
             }),
-        ),
-        (
-            "IGCL",
-            crate::sdk::igcl::IgclProvider::new()
-                .and_then(|provider| provider.enumerate(&mut diagnostic))
-                .map(|raw| raw.into_iter().map(WindowsDisplay::from_raw).collect()),
-        ),
-        (
-            "ADL",
-            crate::sdk::adl::AdlProvider::new()
-                .and_then(|provider| provider.enumerate(&mut diagnostic))
-                .map(|raw| raw.into_iter().map(WindowsDisplay::from_raw).collect()),
-        ),
-        (
-            "NvAPI",
-            crate::sdk::nvapi::NvProvider::new()
-                .and_then(|provider| provider.enumerate(&mut diagnostic))
-                .map(|raw| raw.into_iter().map(WindowsDisplay::from_raw).collect()),
-        ),
-    ];
+        )
+    });
 
-    let displays = collect_provider_results(provider_results, &mut diagnostic)?;
+    let candidates =
+        collect_provider_results(std::iter::once(standard).chain(raw), &mut diagnostic)?;
 
     // Plan against ALL original outputs, never against an incrementally merged list.
-    let identities: Vec<_> = displays.iter().map(WindowsDisplay::identity).collect();
+    let identities: Vec<_> = candidates.iter().map(CandidateDisplay::identity).collect();
     let groups = merge_groups(&identities, &mut diagnostic);
-    let mut merged: Vec<WindowsDisplay> = Vec::new();
-    let mut destinations: Vec<Option<usize>> = vec![None; displays.len()];
-    for (index, display) in displays.into_iter().enumerate() {
+    let mut merged: Vec<CandidateDisplay> = Vec::new();
+    let mut destinations: Vec<Option<usize>> = vec![None; candidates.len()];
+    for (index, candidate) in candidates.into_iter().enumerate() {
         let group = groups[index];
         if let Some(destination) = destinations[group] {
-            merged[destination].merge(display);
+            merged[destination].merge(candidate);
         } else {
             destinations[group] = Some(merged.len());
-            merged.push(display);
+            merged.push(candidate);
         }
     }
-    Ok(merged)
+    Ok(merged
+        .into_iter()
+        .map(CandidateDisplay::into_display)
+        .collect())
 }
 
 fn collect_provider_results<T>(

@@ -6,9 +6,29 @@ pub(crate) mod nvapi;
 mod tests;
 
 use crate::WindowsError;
+use crate::identity::Provider;
 use agon_osd::{DisplayInfo, PacketTransport, TransportError};
 
 pub(crate) const MAX_SDK_HANDLES: usize = 256;
+
+pub(crate) fn enumerate_providers(
+    diagnostic: &mut dyn FnMut(String),
+) -> [(&'static str, Result<Vec<DiscoveredDisplay>, WindowsError>); 3] {
+    [
+        (
+            "IGCL",
+            igcl::IgclProvider::new().and_then(|provider| provider.enumerate(diagnostic)),
+        ),
+        (
+            "ADL",
+            adl::AdlProvider::new().and_then(|provider| provider.enumerate(diagnostic)),
+        ),
+        (
+            "NvAPI",
+            nvapi::NvProvider::new().and_then(|provider| provider.enumerate(diagnostic)),
+        ),
+    ]
+}
 
 pub(crate) fn check_status(
     provider: &'static str,
@@ -37,6 +57,16 @@ pub(crate) enum RawDisplay {
     Intel(igcl::IgclDisplay),
     Amd(adl::AdlDisplay),
     Nvidia(nvapi::NvDisplay),
+}
+
+impl RawDisplay {
+    pub(crate) fn provider(&self) -> Provider {
+        match self {
+            Self::Intel(_) => Provider::Intel,
+            Self::Amd(_) => Provider::Amd,
+            Self::Nvidia(_) => Provider::Nvidia,
+        }
+    }
 }
 
 impl PacketTransport for RawDisplay {

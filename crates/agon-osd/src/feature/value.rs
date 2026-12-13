@@ -1,3 +1,5 @@
+use super::SupportPath;
+use super::values::{HDR_VARIANTS, LIGHT_FX_MODE_VARIANTS};
 use crate::Address;
 use std::error::Error;
 use std::fmt;
@@ -37,6 +39,22 @@ pub enum NamedValueSelector {
     LightFxMode,
 }
 
+impl NamedValueSelector {
+    pub fn variants(self) -> &'static [NamedValueVariant] {
+        match self {
+            Self::Hdr => HDR_VARIANTS,
+            Self::LightFxMode => LIGHT_FX_MODE_VARIANTS,
+        }
+    }
+
+    pub(super) fn values(self, maximum: u16) -> &'static [NamedValue] {
+        self.variants()
+            .iter()
+            .find(|variant| variant.maximum.matches(maximum))
+            .map_or(&[], |variant| variant.values)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ValueDomain {
     Number,
@@ -49,6 +67,7 @@ pub struct FeatureDefinition {
     pub name: &'static str,
     pub address: Address,
     pub domain: ValueDomain,
+    pub support_path: Option<SupportPath>,
 }
 
 impl FeatureDefinition {

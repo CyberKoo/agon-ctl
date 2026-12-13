@@ -1,24 +1,6 @@
-//! Pure identity policy; tests run on any host.
+//! Pure cross-provider identity policy; tests run on any host.
 
 use agon_osd::DisplayInfo;
-
-/// Interface paths are opaque: normalize case, but never reconstruct a PnP
-/// instance ID by splitting a symbolic link or matching a friendly name.
-pub(crate) fn canonical_interface_path(path: &str) -> Option<String> {
-    if !path.starts_with(r"\\?\") || path.len() <= 4 || path.contains('\0') {
-        return None;
-    }
-    Some(path.to_ascii_lowercase())
-}
-
-/// Neither API documents an ordering relationship between physical handles and
-/// monitor interfaces. Only a complete, unambiguous one-to-one result is usable.
-pub(crate) fn unique_monitor_path(physical_count: u32, paths: &[String]) -> Option<String> {
-    if physical_count != 1 || paths.len() != 1 {
-        return None;
-    }
-    canonical_interface_path(&paths[0])
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Provider {
@@ -117,64 +99,6 @@ mod tests {
         assert_eq!(groups, [0, 1, 2]);
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].contains("ambiguous display identity"));
-    }
-
-    fn path(instance: &str) -> String {
-        format!(r"\\?\DISPLAY#ACM1234#{instance}#{{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}}")
-    }
-
-    #[test]
-    fn canonicalizes_case_without_changing_path_structure() {
-        let original = path("4&ABC&0&UID1");
-        assert_eq!(
-            canonical_interface_path(&original),
-            Some(original.to_ascii_lowercase())
-        );
-    }
-
-    #[test]
-    fn rejects_names_registry_paths_and_embedded_nuls() {
-        for value in [
-            "Generic PnP Monitor",
-            r"DISPLAY\ACM1234\instance",
-            r"\\?\",
-            "\\\\?\\DISPLAY#bad\0suffix",
-        ] {
-            assert_eq!(canonical_interface_path(value), None);
-        }
-    }
-
-    #[test]
-    fn accepts_only_one_to_one_mapping() {
-        let paths = vec![path("one")];
-        assert_eq!(
-            unique_monitor_path(1, &paths),
-            canonical_interface_path(&paths[0])
-        );
-        assert_eq!(unique_monitor_path(0, &paths), None);
-        assert_eq!(unique_monitor_path(2, &paths), None);
-        assert_eq!(unique_monitor_path(1, &[]), None);
-    }
-
-    #[test]
-    fn identical_models_and_reordered_interfaces_remain_ambiguous() {
-        let mut paths = vec![path("one"), path("two")];
-        assert_eq!(unique_monitor_path(1, &paths), None);
-        paths.reverse();
-        assert_eq!(unique_monitor_path(1, &paths), None);
-        assert_eq!(unique_monitor_path(2, &paths), None);
-        assert_eq!(
-            unique_monitor_path(1, &[paths[0].clone(), paths[0].clone()]),
-            None
-        );
-    }
-
-    #[test]
-    fn different_instances_have_different_stable_paths() {
-        assert_ne!(
-            canonical_interface_path(&path("one")),
-            canonical_interface_path(&path("two"))
-        );
     }
 
     fn info(serial: u32) -> DisplayInfo {

@@ -1,4 +1,5 @@
 use super::Dxva2Display;
+use crate::routing::StandardChannel;
 use agon_osd::{Address, DdcError, DdcTransport, TransportError, VcpValue};
 use windows_sys::Win32::Devices::Display::{GetVCPFeatureAndVCPFeatureReply, SetVCPFeature};
 use windows_sys::Win32::Foundation::ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS;
@@ -11,18 +12,15 @@ fn is_missing_monitor_error(error: &TransportError) -> bool {
     )
 }
 
-pub(crate) fn is_refreshed_monitor_error(error: &DdcError) -> bool {
-    matches!(
-        error,
-        DdcError::Transport(TransportError::Io {
-            operation: "GetVCPFeatureAndVCPFeatureReply",
-            code,
-        }) if *code == ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS
-    )
+impl StandardChannel for Dxva2Display {
+    fn take_refreshed(&mut self) -> bool {
+        std::mem::take(&mut self.refreshed)
+    }
 }
 
 impl DdcTransport for Dxva2Display {
     fn read_vcp(&mut self, address: Address) -> Result<VcpValue, DdcError> {
+        self.refreshed = false;
         let Address::Standard(vcp) = address else {
             return Err(DdcError::UnsupportedFeature { address });
         };
@@ -43,6 +41,7 @@ impl DdcTransport for Dxva2Display {
             let error = last_error("GetVCPFeatureAndVCPFeatureReply");
             if is_missing_monitor_error(&error) {
                 self.refresh_monitor()?;
+                self.refreshed = true;
             }
             return Err(DdcError::Transport(error));
         }
@@ -53,6 +52,7 @@ impl DdcTransport for Dxva2Display {
     }
 
     fn write_vcp(&mut self, address: Address, value: u16) -> Result<(), DdcError> {
+        self.refreshed = false;
         let Address::Standard(vcp) = address else {
             return Err(DdcError::UnsupportedFeature { address });
         };

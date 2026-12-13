@@ -12,6 +12,8 @@ struct Mock {
     replies: VecDeque<Result<[u8; 11], TransportError>>,
     write_error: Option<TransportError>,
     write_plan: VecDeque<Result<(), TransportError>>,
+    refresh_plan: VecDeque<bool>,
+    refreshed: bool,
 }
 
 impl Mock {
@@ -22,12 +24,21 @@ impl Mock {
             replies: VecDeque::new(),
             write_error: None,
             write_plan: VecDeque::new(),
+            refresh_plan: VecDeque::new(),
+            refreshed: false,
         }
+    }
+}
+
+impl StandardChannel for Mock {
+    fn take_refreshed(&mut self) -> bool {
+        std::mem::take(&mut self.refreshed)
     }
 }
 
 impl agon_osd::PacketTransport for Mock {
     fn write_packet(&mut self, _: &[u8]) -> Result<(), TransportError> {
+        self.refreshed = false;
         self.events.borrow_mut().push((self.name, "write"));
         self.write_plan
             .pop_front()
@@ -36,10 +47,14 @@ impl agon_osd::PacketTransport for Mock {
 
     fn read_packet(&mut self, response: &mut [u8]) -> Result<(), TransportError> {
         self.events.borrow_mut().push((self.name, "read"));
-        let reply = self
+        let result = self
             .replies
             .pop_front()
-            .unwrap_or_else(|| Ok(frame(0x10, 0)))?;
+            .unwrap_or_else(|| Ok(frame(0x10, 0)));
+        if result.is_err() {
+            self.refreshed = self.refresh_plan.pop_front().unwrap_or(false);
+        }
+        let reply = result?;
         response.copy_from_slice(&reply);
         Ok(())
     }
@@ -134,15 +149,9 @@ fn read_failure_reissues_whole_query_and_remembers_success() {
 fn refreshed_dxva2_monitor_keeps_standard_route() {
     let events = Events::default();
     let mut channels = channels(&events, 1);
-    channels
-        .standard
-        .as_mut()
-        .unwrap()
-        .replies
-        .push_back(Err(TransportError::Io {
-            operation: "GetVCPFeatureAndVCPFeatureReply",
-            code: windows_sys::Win32::Foundation::ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS,
-        }));
+    let standard = channels.standard.as_mut().unwrap();
+    standard.replies.push_back(Err(io_error()));
+    standard.refresh_plan.push_back(true);
 
     assert!(query(&mut channels, Feature::Brightness).is_ok());
     assert_eq!(
@@ -160,16 +169,10 @@ fn refreshed_dxva2_monitor_keeps_standard_route() {
 fn repeated_dxva2_refresh_error_falls_back_to_raw_channel() {
     let events = Events::default();
     let mut channels = channels(&events, 1);
+    let standard = channels.standard.as_mut().unwrap();
     for _ in 0..2 {
-        channels
-            .standard
-            .as_mut()
-            .unwrap()
-            .replies
-            .push_back(Err(TransportError::Io {
-                operation: "GetVCPFeatureAndVCPFeatureReply",
-                code: windows_sys::Win32::Foundation::ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS,
-            }));
+        standard.replies.push_back(Err(io_error()));
+        standard.refresh_plan.push_back(true);
     }
 
     assert!(query(&mut channels, Feature::Brightness).is_ok());
@@ -190,15 +193,9 @@ fn repeated_dxva2_refresh_error_falls_back_to_raw_channel() {
 fn failed_dxva2_monitor_refresh_falls_back_to_raw_channel() {
     let events = Events::default();
     let mut channels = channels(&events, 1);
-    channels
-        .standard
-        .as_mut()
-        .unwrap()
-        .replies
-        .push_back(Err(TransportError::Io {
-            operation: "dxva2 physical-monitor reenumeration found no unique match",
-            code: windows_sys::Win32::Foundation::ERROR_GRAPHICS_MONITOR_NO_LONGER_EXISTS,
-        }));
+    let standard = channels.standard.as_mut().unwrap();
+    standard.replies.push_back(Err(io_error()));
+    standard.refresh_plan.push_back(false);
 
     assert!(query(&mut channels, Feature::Brightness).is_ok());
     assert_eq!(
@@ -571,6 +568,8 @@ impl CapabilityMock {
     }
 }
 
+impl StandardChannel for CapabilityMock {}
+
 impl DdcTransport for CapabilityMock {
     fn read_vcp(&mut self, address: Address) -> Result<VcpValue, DdcError> {
         Err(DdcError::UnsupportedFeature { address })
@@ -617,6 +616,8 @@ fn capabilities_fallback_does_not_divert_standard_vcp_from_dxva2() {
         name: &'static str,
         events: Events,
     }
+
+    impl StandardChannel for MixedMock {}
 
     impl DdcTransport for MixedMock {
         fn read_vcp(&mut self, _address: Address) -> Result<VcpValue, DdcError> {

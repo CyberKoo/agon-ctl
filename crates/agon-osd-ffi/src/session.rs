@@ -1,5 +1,34 @@
 //! Synchronous requests to a dedicated, thread-confined device worker.
 
+use crate::abi::input_string;
+use crate::error::{ApiError, INVALID_ARGUMENT};
+use agon_osd::Feature;
+use std::ffi::c_char;
+
+/// Opaque session owning a serialized hardware worker.
+pub struct AgonSession {
+    pub(crate) inner: Session,
+}
+
+/// # Safety
+/// Non-null `session`, `id`, and `feature` pointers must follow the `agon_osd.h` call contract.
+pub(crate) unsafe fn request_inputs<'a>(
+    session: *mut AgonSession,
+    id: *const c_char,
+    feature: *const c_char,
+) -> Result<(&'a Session, String, Feature), ApiError> {
+    // SAFETY: a non-null session must be a live handle for the duration of the call.
+    let session = unsafe { session.as_ref() }
+        .ok_or_else(|| ApiError::new(INVALID_ARGUMENT, "session is NULL"))?;
+    // SAFETY: input validity is part of this export's contract.
+    let id = unsafe { input_string(id, "display ID") }?;
+    // SAFETY: input validity is part of this export's contract.
+    let name = unsafe { input_string(feature, "feature name") }?;
+    let feature = Feature::from_name(&name)
+        .ok_or_else(|| ApiError::new(INVALID_ARGUMENT, format!("unknown feature: {name}")))?;
+    Ok((&session.inner, id, feature))
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 mod implementation {
     use crate::backend::Backend;

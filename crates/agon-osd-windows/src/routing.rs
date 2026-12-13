@@ -101,6 +101,15 @@ impl Routing {
     }
 }
 
+/// Standard (e.g. DXVA2) channel hook so routing stays decoupled from OS error codes.
+pub(crate) trait StandardChannel: DdcTransport {
+    /// Returns `true` once if the preceding failed read refreshed the underlying handle
+    /// and warrants one immediate retry on the standard channel.
+    fn take_refreshed(&mut self) -> bool {
+        false
+    }
+}
+
 /// Generic only so tests exercise the same dispatch with ordinary mock channels.
 pub(crate) struct Channels<S, R> {
     standard: Option<S>,
@@ -125,7 +134,7 @@ impl<S, R> Channels<S, R> {
     }
 }
 
-impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
+impl<S: StandardChannel, R: DdcTransport> Channels<S, R> {
     fn channel(&mut self, route: Route) -> &mut dyn DdcTransport {
         match route {
             Route::Standard => self
@@ -162,7 +171,7 @@ impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
     }
 }
 
-impl<S: DdcTransport, R: DdcTransport> DdcTransport for Channels<S, R> {
+impl<S: StandardChannel, R: DdcTransport> DdcTransport for Channels<S, R> {
     fn read_vcp(&mut self, address: Address) -> Result<VcpValue, DdcError> {
         self.read_using(DdcRequest::Vcp(address), |channel| {
             channel.read_vcp(address)
@@ -193,9 +202,13 @@ impl<S: DdcTransport, R: DdcTransport> DdcTransport for Channels<S, R> {
 
     fn recover_read(&mut self, address: Address, error: &DdcError) -> bool {
         let request = DdcRequest::Vcp(address);
+        let refreshed = self
+            .standard
+            .as_mut()
+            .is_some_and(StandardChannel::take_refreshed);
         if self.routing.attempt == Some((request, Route::Standard))
             && self.routing.refreshed_standard != Some(request)
-            && crate::dxva2::is_refreshed_monitor_error(error)
+            && refreshed
         {
             self.routing.refreshed_standard = Some(request);
             self.routing.next = Some((request, Route::Standard));

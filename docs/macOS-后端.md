@@ -15,7 +15,9 @@
 | 框架封装 | `framework/core_graphics.rs` | 在线外接显示器及厂商、型号、序列号查询 |
 | 框架封装 | `framework/core_display.rs` | 显示器信息字典查询 |
 | 框架封装 | `framework/io_kit.rs` | IOKit 注册表对象、属性、父节点、迭代器与 `IOAVService` I²C 调用 |
-| 显示器实现 | `display.rs` | 显示器枚举、服务匹配和 `PacketTransport` 实现 |
+| 显示器发现 | `discovery.rs` | 显示器枚举、IOKit 服务归集与枚举诊断 |
+| 错误定义 | `error.rs` | `MacDisplayError` 定义 |
+| 显示器实现 | `display.rs` | `MacDisplay` 对象和 `PacketTransport` 实现 |
 
 原始绑定保持 ABI 定义。所有权规则和错误转换集中在框架封装。显示器业务规则集中在 `display.rs`。
 

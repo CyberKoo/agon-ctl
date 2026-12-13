@@ -1,4 +1,5 @@
 use super::NamedValue;
+use super::value::{NamedValueMaximum, NamedValueVariant};
 
 pub(super) const MUTE: &[NamedValue] = &[
     NamedValue {
@@ -579,8 +580,6 @@ pub(super) const DAISY_CHAIN: &[NamedValue] = &[
     },
 ];
 
-use super::value::{NamedValueMaximum, NamedValueSelector, NamedValueVariant};
-
 pub(super) const DISPLAY_SCALING: &[NamedValue] = &[
     NamedValue {
         name: "ratio-1-1",
@@ -1075,7 +1074,7 @@ pub(super) const SWITCH_FLAG: &[NamedValue] = &[
     },
 ];
 
-const HDR_VARIANTS: &[NamedValueVariant] = &[
+pub(super) const HDR_VARIANTS: &[NamedValueVariant] = &[
     NamedValueVariant {
         maximum: NamedValueMaximum::AtMost(1),
         values: HDR_1,
@@ -1090,7 +1089,7 @@ const HDR_VARIANTS: &[NamedValueVariant] = &[
     },
 ];
 
-const LIGHT_FX_MODE_VARIANTS: &[NamedValueVariant] = &[
+pub(super) const LIGHT_FX_MODE_VARIANTS: &[NamedValueVariant] = &[
     NamedValueVariant {
         maximum: NamedValueMaximum::Equal(12),
         values: LIGHT_FX_MODE_C,
@@ -1112,19 +1111,3 @@ const LIGHT_FX_MODE_VARIANTS: &[NamedValueVariant] = &[
         values: LIGHT_FX_MODE_10,
     },
 ];
-
-impl NamedValueSelector {
-    pub fn variants(self) -> &'static [NamedValueVariant] {
-        match self {
-            Self::Hdr => HDR_VARIANTS,
-            Self::LightFxMode => LIGHT_FX_MODE_VARIANTS,
-        }
-    }
-
-    pub(super) fn values(self, maximum: u16) -> &'static [NamedValue] {
-        self.variants()
-            .iter()
-            .find(|variant| variant.maximum.matches(maximum))
-            .map_or(&[], |variant| variant.values)
-    }
-}

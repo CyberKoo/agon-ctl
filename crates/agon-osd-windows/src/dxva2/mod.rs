@@ -3,7 +3,6 @@ mod registry_edid;
 mod transport;
 
 pub(crate) use discovery::enumerate;
-pub(crate) use transport::is_refreshed_monitor_error;
 
 use crate::WindowsError;
 use agon_osd::{DisplayInfo, TransportError};
@@ -14,6 +13,7 @@ pub(crate) struct Dxva2Display {
     info: DisplayInfo,
     edid: Option<[u8; 128]>,
     monitor: PHYSICAL_MONITOR,
+    refreshed: bool,
 }
 
 impl Dxva2Display {

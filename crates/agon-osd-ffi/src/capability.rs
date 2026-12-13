@@ -1,5 +1,6 @@
+use crate::abi::{AgonError, AgonStatus, call, initialize, initialize_ptr};
 use crate::error::{ApiError, INVALID_ARGUMENT};
-use crate::{AgonError, AgonSession, AgonStatus, call, initialize, request_inputs};
+use crate::session::{AgonSession, request_inputs};
 use std::ffi::c_char;
 use std::ptr;
 
@@ -22,10 +23,7 @@ pub unsafe extern "C" fn agon_feature_capabilities(
     // SAFETY: caller supplies live inputs and disjoint writable outputs.
     unsafe {
         call(out_error, || {
-            if out_values.is_null() {
-                return Err(ApiError::new(INVALID_ARGUMENT, "list output is NULL"));
-            }
-            out_values.write(ptr::null_mut());
+            initialize_ptr(out_values, "list output is NULL")?;
             let (session, id, feature) = request_inputs(session, display_id, feature_name)?;
             let entries = session.capabilities(id, feature)?;
             out_values.write(Box::into_raw(Box::new(AgonCapabilityList { entries })));
