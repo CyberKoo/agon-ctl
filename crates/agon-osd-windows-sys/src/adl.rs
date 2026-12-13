@@ -70,21 +70,16 @@ impl Default for AdlDisplayEdidData {
     }
 }
 
+// ADL2_* exports in atiadlxx.dll / atiadlxy.dll use __cdecl (only the malloc callback is __stdcall).
 pub type Adl2MainControlCreate =
-    unsafe extern "system" fn(AdlMainMallocCallback, i32, *mut AdlContextHandle) -> i32;
-pub type Adl2MainControlDestroy = unsafe extern "system" fn(AdlContextHandle) -> i32;
-pub type Adl2AdapterNumberOfAdaptersGet =
-    unsafe extern "system" fn(AdlContextHandle, *mut i32) -> i32;
-pub type Adl2DisplayDisplayInfoGet = unsafe extern "system" fn(
-    AdlContextHandle,
-    i32,
-    *mut i32,
-    *mut *mut AdlDisplayInfo,
-    i32,
-) -> i32;
+    unsafe extern "C" fn(AdlMainMallocCallback, i32, *mut AdlContextHandle) -> i32;
+pub type Adl2MainControlDestroy = unsafe extern "C" fn(AdlContextHandle) -> i32;
+pub type Adl2AdapterNumberOfAdaptersGet = unsafe extern "C" fn(AdlContextHandle, *mut i32) -> i32;
+pub type Adl2DisplayDisplayInfoGet =
+    unsafe extern "C" fn(AdlContextHandle, i32, *mut i32, *mut *mut AdlDisplayInfo, i32) -> i32;
 pub type Adl2DisplayEdidDataGet =
-    unsafe extern "system" fn(AdlContextHandle, i32, i32, *mut AdlDisplayEdidData) -> i32;
-pub type Adl2DisplayDdcBlockAccessGet = unsafe extern "system" fn(
+    unsafe extern "C" fn(AdlContextHandle, i32, i32, *mut AdlDisplayEdidData) -> i32;
+pub type Adl2DisplayDdcBlockAccessGet = unsafe extern "C" fn(
     AdlContextHandle,
     i32,
     i32,

@@ -22,12 +22,25 @@ impl IgclProvider {
             PROVIDER,
             &["ControlLib.dll", "ControlLib32.dll"],
         )?);
-        let init: CtlInit = library.symbol(c"ctlInit")?;
-        let close = library.symbol(c"ctlClose")?;
-        let enumerate_devices = library.symbol(c"ctlEnumerateDevices")?;
-        let enumerate_outputs = library.symbol(c"ctlEnumerateDisplayOutputs")?;
-        let i2c_access = library.symbol(c"ctlI2CAccess")?;
-        let panel_access = library.symbol(c"ctlPanelDescriptorAccess")?;
+        // SAFETY: each symbol type matches the documented IGCL C ABI, and `library` stays alive
+        // inside `IgclProvider` for as long as these function pointers can be invoked.
+        let (init, close, enumerate_devices, enumerate_outputs, i2c_access, panel_access): (
+            CtlInit,
+            CtlClose,
+            CtlEnumerateDevices,
+            CtlEnumerateDisplayOutputs,
+            CtlI2cAccess,
+            CtlPanelDescriptorAccess,
+        ) = unsafe {
+            (
+                library.symbol(c"ctlInit")?,
+                library.symbol(c"ctlClose")?,
+                library.symbol(c"ctlEnumerateDevices")?,
+                library.symbol(c"ctlEnumerateDisplayOutputs")?,
+                library.symbol(c"ctlI2CAccess")?,
+                library.symbol(c"ctlPanelDescriptorAccess")?,
+            )
+        };
         let mut args = CtlInitArgs {
             size: std::mem::size_of::<CtlInitArgs>() as u32,
             version: 0,

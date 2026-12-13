@@ -1,5 +1,5 @@
 use agon_osd::{PacketTransport, TransportError};
-use agon_osd_linux_sys::{I2C_SLAVE, I2C_SLAVE_FORCE, ioctl};
+use agon_osd_linux_sys::{I2C_SLAVE, c_ulong, ioctl};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -62,20 +62,10 @@ fn transport_error(operation: &'static str, error: io::Error) -> TransportError 
 }
 
 fn set_slave_address(file: &File, address: u16) -> io::Result<()> {
-    const EBUSY: i32 = 16;
-
-    // SAFETY: the fd is valid, both requests expect an integer address, and no pointer is borrowed.
-    let result = unsafe { ioctl(file.as_raw_fd(), I2C_SLAVE, i32::from(address)) };
-    if result >= 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() != Some(EBUSY) {
-        return Err(error);
-    }
-
-    // SAFETY: same valid fd and integer argument as the I2C_SLAVE call above.
-    let result = unsafe { ioctl(file.as_raw_fd(), I2C_SLAVE_FORCE, i32::from(address)) };
+    // SAFETY: `file` is an open i2c-dev fd, and `I2C_SLAVE` expects a `c_ulong`
+    // slave address value rather than a pointer. Do not escalate to `I2C_SLAVE_FORCE`,
+    // which would hijack kernel-owned I2C devices that returned `EBUSY`.
+    let result = unsafe { ioctl(file.as_raw_fd(), I2C_SLAVE, c_ulong::from(address)) };
     if result < 0 {
         Err(io::Error::last_os_error())
     } else {

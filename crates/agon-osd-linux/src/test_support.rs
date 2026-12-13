@@ -7,6 +7,7 @@ pub(crate) const EDID_BASE_BLOCK_SIZE: usize = 128;
 pub(crate) struct Fixture {
     root: PathBuf,
     pub(crate) i2c: PathBuf,
+    pub(crate) sysfs_i2c: PathBuf,
     pub(crate) drm: PathBuf,
 }
 
@@ -19,13 +20,43 @@ impl Fixture {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let i2c = root.join("dev");
+        let sysfs_i2c = root.join("sys-i2c");
         let drm = root.join("drm");
         fs::create_dir_all(&i2c).unwrap();
+        fs::create_dir_all(&sysfs_i2c).unwrap();
         fs::create_dir_all(&drm).unwrap();
-        Self { root, i2c, drm }
+        Self {
+            root,
+            i2c,
+            sysfs_i2c,
+            drm,
+        }
     }
 
     pub(crate) fn bus(&self, bus: u32) {
+        self.pci_bus(bus, "NVIDIA i2c adapter 1 at 1:00.0", "0x030000");
+    }
+
+    pub(crate) fn pci_bus(&self, bus: u32, adapter_name: &str, pci_class: &str) {
+        fs::write(self.i2c.join(format!("i2c-{bus}")), []).unwrap();
+        let sysfs_dir = self.sysfs_i2c.join(format!("i2c-{bus}"));
+        let device_dir = sysfs_dir.join("device");
+        fs::create_dir_all(&device_dir).unwrap();
+        fs::write(sysfs_dir.join("name"), format!("{adapter_name}\n")).unwrap();
+        fs::write(device_dir.join("class"), format!("{pci_class}\n")).unwrap();
+    }
+
+    pub(crate) fn platform_bus(&self, bus: u32, adapter_name: &str, has_drm: bool) {
+        fs::write(self.i2c.join(format!("i2c-{bus}")), []).unwrap();
+        let sysfs_dir = self.sysfs_i2c.join(format!("i2c-{bus}"));
+        fs::create_dir_all(&sysfs_dir).unwrap();
+        fs::write(sysfs_dir.join("name"), format!("{adapter_name}\n")).unwrap();
+        if has_drm {
+            fs::create_dir_all(sysfs_dir.join("device").join("drm")).unwrap();
+        }
+    }
+
+    pub(crate) fn dev_only_bus(&self, bus: u32) {
         fs::write(self.i2c.join(format!("i2c-{bus}")), []).unwrap();
     }
 

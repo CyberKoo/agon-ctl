@@ -9,6 +9,7 @@ pub const NVAPI_I2C_SPEED_DEPRECATED: u32 = 0xFFFF;
 pub const NV_EDID_DATA_SIZE: usize = 256;
 
 pub const NVAPI_INITIALIZE: u32 = 0x150E828;
+pub const NVAPI_UNLOAD: u32 = 0xD22BDD7E;
 pub const NVAPI_ENUM_PHYSICAL_GPUS: u32 = 0xE5AC921F;
 pub const NVAPI_GPU_GET_CONNECTED_DISPLAY_IDS: u32 = 0x078DBA2;
 pub const NVAPI_GPU_GET_EDID: u32 = 0x37D32E69;
@@ -86,6 +87,7 @@ impl Default for NvI2cInfoV3 {
 
 pub type NvQueryInterface = unsafe extern "C" fn(u32) -> *mut c_void;
 pub type NvInitialize = unsafe extern "C" fn() -> NvStatus;
+pub type NvUnload = unsafe extern "C" fn() -> NvStatus;
 pub type NvEnumPhysicalGpus = unsafe extern "C" fn(*mut NvPhysicalGpuHandle, *mut u32) -> NvStatus;
 pub type NvGpuGetConnectedDisplayIds =
     unsafe extern "C" fn(NvPhysicalGpuHandle, *mut NvGpuDisplayIds, *mut u32, u32) -> NvStatus;
@@ -97,7 +99,8 @@ pub type NvI2cRead = unsafe extern "C" fn(NvPhysicalGpuHandle, *mut NvI2cInfoV3)
 pub type NvI2cWrite = unsafe extern "C" fn(NvPhysicalGpuHandle, *mut NvI2cInfoV3) -> NvStatus;
 
 pub type NvApiShortString = [c_char; 64];
-pub type NvGetErrorMessage = unsafe extern "C" fn(NvStatus, NvApiShortString) -> NvStatus;
+// In C (`nvapi.h`), `NvAPI_ShortString` (`char[64]`) parameter decays to `char *`.
+pub type NvGetErrorMessage = unsafe extern "C" fn(NvStatus, *mut c_char) -> NvStatus;
 
 const _: () = assert!(std::mem::size_of::<NvGpuDisplayIds>() == 16);
 const _: () = assert!(std::mem::size_of::<NvEdid>() == 272);

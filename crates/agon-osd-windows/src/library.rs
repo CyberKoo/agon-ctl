@@ -43,8 +43,16 @@ impl Library {
         })
     }
 
-    pub(crate) fn symbol<T: Copy>(&self, name: &'static CStr) -> Result<T, WindowsError> {
-        // SAFETY: the module remains loaded for the lifetime of the returned function pointer.
+    /// # Safety
+    ///
+    /// `T` must be a function pointer type matching the symbol's exact ABI and
+    /// signature, and any returned pointer must not be invoked after `self` is dropped.
+    pub(crate) unsafe fn symbol<T: Copy>(&self, name: &'static CStr) -> Result<T, WindowsError> {
+        const {
+            assert!(std::mem::size_of::<T>() == std::mem::size_of::<*const ()>());
+            assert!(std::mem::align_of::<T>() == std::mem::align_of::<*const ()>());
+        }
+        // SAFETY: `self.handle` is a valid loaded module handle and `name` is NUL-terminated.
         let address = unsafe { GetProcAddress(self.handle, name.as_ptr().cast()) };
         if address.is_none() {
             return Err(WindowsError::MissingSymbol {
@@ -52,7 +60,8 @@ impl Library {
                 symbol: name.to_str().unwrap_or("<non-UTF-8 symbol>"),
             });
         }
-        // SAFETY: the caller chooses T to match the documented SDK function signature.
+        // SAFETY: the compile-time assertions guarantee identical size and alignment to a
+        // function pointer, and the caller guarantees `T` matches the exported symbol's ABI.
         Ok(unsafe { std::mem::transmute_copy(&address) })
     }
 }

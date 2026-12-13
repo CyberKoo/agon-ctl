@@ -21,12 +21,25 @@ pub(crate) struct AdlProvider {
 impl AdlProvider {
     pub(crate) fn new() -> Result<Rc<Self>, WindowsError> {
         let library = Rc::new(Library::load(PROVIDER, &["atiadlxx.dll", "atiadlxy.dll"])?);
-        let create: Adl2MainControlCreate = library.symbol(c"ADL2_Main_Control_Create")?;
-        let destroy = library.symbol(c"ADL2_Main_Control_Destroy")?;
-        let adapter_count = library.symbol(c"ADL2_Adapter_NumberOfAdapters_Get")?;
-        let display_info = library.symbol(c"ADL2_Display_DisplayInfo_Get")?;
-        let get_edid = library.symbol(c"ADL2_Display_EdidData_Get")?;
-        let ddc_access = library.symbol(c"ADL2_Display_DDCBlockAccess_Get")?;
+        // SAFETY: each symbol type matches the documented ADL2 C ABI, and `library` stays alive
+        // inside `AdlProvider` for as long as these function pointers can be invoked.
+        let (create, destroy, adapter_count, display_info, get_edid, ddc_access): (
+            Adl2MainControlCreate,
+            Adl2MainControlDestroy,
+            Adl2AdapterNumberOfAdaptersGet,
+            Adl2DisplayDisplayInfoGet,
+            Adl2DisplayEdidDataGet,
+            Adl2DisplayDdcBlockAccessGet,
+        ) = unsafe {
+            (
+                library.symbol(c"ADL2_Main_Control_Create")?,
+                library.symbol(c"ADL2_Main_Control_Destroy")?,
+                library.symbol(c"ADL2_Adapter_NumberOfAdapters_Get")?,
+                library.symbol(c"ADL2_Display_DisplayInfo_Get")?,
+                library.symbol(c"ADL2_Display_EdidData_Get")?,
+                library.symbol(c"ADL2_Display_DDCBlockAccess_Get")?,
+            )
+        };
         let mut context = std::ptr::null_mut();
         // SAFETY: the callback matches ADL_MAIN_MALLOC_CALLBACK and the context pointer is valid.
         let status = unsafe { create(malloc_callback, 1, &mut context) };
@@ -68,14 +81,16 @@ impl AdlProvider {
                     0,
                 )
             };
+            // Always take ownership immediately so any error, early continue, or panic frees `infos`.
+            let infos = AdlDisplayInfoList {
+                ptr: infos,
+                len: usize::try_from(display_count).unwrap_or(0),
+            };
             if let Err(error) = check(status, "ADL2_Display_DisplayInfo_Get") {
                 diagnostic(format!("{PROVIDER} adapter {adapter_index}: {error}"));
-                // SAFETY: any non-null allocation was made through our CRT callback,
-                // including one returned alongside a failed call.
-                unsafe { libc::free(infos.cast()) };
                 continue;
             }
-            if infos.is_null() {
+            if infos.ptr.is_null() {
                 if display_count > 0 {
                     diagnostic(format!(
                         "{PROVIDER} adapter {adapter_index}: null display list"
@@ -84,13 +99,9 @@ impl AdlProvider {
                 continue;
             }
             if display_count <= 0 {
-                // SAFETY: ADL allocated the array through the matching allocation callback.
-                unsafe { libc::free(infos.cast()) };
                 continue;
             }
-            // SAFETY: ADL returned an array containing `display_count` entries.
-            let infos_slice = unsafe { std::slice::from_raw_parts(infos, display_count as usize) };
-            for info in infos_slice {
+            for info in infos.as_slice() {
                 if !is_connected(info) {
                     continue;
                 }
@@ -155,10 +166,33 @@ impl AdlProvider {
                     }),
                 });
             }
-            // SAFETY: ADL allocated this array through the matching CRT allocation callback.
-            unsafe { libc::free(infos.cast()) };
         }
         Ok(displays)
+    }
+}
+
+struct AdlDisplayInfoList {
+    ptr: *mut AdlDisplayInfo,
+    len: usize,
+}
+
+impl AdlDisplayInfoList {
+    fn as_slice(&self) -> &[AdlDisplayInfo] {
+        if self.ptr.is_null() || self.len == 0 {
+            &[]
+        } else {
+            // SAFETY: ADL initialized `len` entries in the allocation returned via `malloc_callback`.
+            unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+}
+
+impl Drop for AdlDisplayInfoList {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            // SAFETY: any non-null allocation came from `malloc_callback` (process CRT `malloc`).
+            unsafe { libc::free(self.ptr.cast()) };
+        }
     }
 }
 
@@ -238,8 +272,14 @@ impl PacketTransport for AdlDisplay {
 }
 
 unsafe extern "system" fn malloc_callback(size: i32) -> *mut c_void {
-    // SAFETY: a positive ADL allocation size is forwarded to the process CRT allocator.
-    unsafe { libc::malloc(size as usize) }
+    let Ok(size) = usize::try_from(size) else {
+        return std::ptr::null_mut();
+    };
+    if size == 0 {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: `size` is strictly positive and forwarded to the process CRT allocator.
+    unsafe { libc::malloc(size) }
 }
 
 fn check(status: i32, operation: &'static str) -> Result<(), WindowsError> {
@@ -278,21 +318,49 @@ fn display_name(info: &AdlDisplayInfo) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
+#[cfg(test)]
+mod malloc_tests {
+    use super::*;
+
+    #[test]
+    fn malloc_callback_rejects_non_positive_sizes() {
+        // SAFETY: passing non-positive sizes must return null without allocating.
+        unsafe {
+            assert!(malloc_callback(0).is_null());
+            assert!(malloc_callback(-1).is_null());
+            assert!(malloc_callback(i32::MIN).is_null());
+        }
+    }
+
+    #[test]
+    fn malloc_callback_allocates_positive_size_and_raii_frees_it() {
+        // SAFETY: requesting one `AdlDisplayInfo` via CRT `malloc`, owned and freed by `AdlDisplayInfoList`.
+        let ptr = unsafe {
+            malloc_callback(std::mem::size_of::<AdlDisplayInfo>() as i32).cast::<AdlDisplayInfo>()
+        };
+        assert!(!ptr.is_null());
+        // SAFETY: `ptr` points to a writable `AdlDisplayInfo` allocation.
+        unsafe { ptr.write(AdlDisplayInfo::default()) };
+        let list = AdlDisplayInfoList { ptr, len: 1 };
+        assert_eq!(list.as_slice().len(), 1);
+    }
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::super::tests::{edid, library};
     use super::*;
 
-    unsafe extern "system" fn destroy(_: AdlContextHandle) -> i32 {
+    unsafe extern "C" fn destroy(_: AdlContextHandle) -> i32 {
         ADL_OK
     }
-    unsafe extern "system" fn adapters(_: AdlContextHandle, count: *mut i32) -> i32 {
+    unsafe extern "C" fn adapters(_: AdlContextHandle, count: *mut i32) -> i32 {
         // SAFETY: the caller supplies a writable count.
         unsafe { *count = 4 };
         ADL_OK
     }
 
-    unsafe extern "system" fn infos(
+    unsafe extern "C" fn infos(
         _: AdlContextHandle,
         adapter: i32,
         count: *mut i32,
@@ -342,7 +410,7 @@ mod tests {
         if adapter == 1 { -1 } else { ADL_OK }
     }
 
-    unsafe extern "system" fn get_edid(
+    unsafe extern "C" fn get_edid(
         _: AdlContextHandle,
         adapter: i32,
         display: i32,
@@ -365,7 +433,7 @@ mod tests {
         ADL_OK
     }
 
-    unsafe extern "system" fn invalid_edid(
+    unsafe extern "C" fn invalid_edid(
         context: AdlContextHandle,
         adapter: i32,
         display: i32,
@@ -412,7 +480,7 @@ mod tests {
         assert_eq!(indices, [(0, 11), (0, 15), (2, 16)]);
     }
 
-    unsafe extern "system" fn ddc(
+    unsafe extern "C" fn ddc(
         _: AdlContextHandle,
         adapter: i32,
         display: i32,

@@ -1,5 +1,6 @@
 use crate::{edid, i2c::I2cDevice};
 use agon_osd::{Address, DdcError, DdcTransport, EdidIdentity, TransportError};
+use agon_osd_linux_sys::{EACCES, EPERM};
 use std::io;
 use std::path::Path;
 
@@ -30,16 +31,17 @@ fn probe_transport(transport: &mut impl DdcTransport) -> Result<(), ProbeError> 
         Err(error @ (DdcError::InvalidResponse(_) | DdcError::ChecksumMismatch)) => {
             Err(ProbeError::InvalidResponse(error))
         }
-        Err(DdcError::Transport(TransportError::Io { code: 1 | 13, .. })) => {
-            Err(ProbeError::PermissionDenied)
-        }
+        Err(DdcError::Transport(TransportError::Io {
+            code: EPERM | EACCES,
+            ..
+        })) => Err(ProbeError::PermissionDenied),
         Err(_) => Err(ProbeError::NoDisplay),
     }
 }
 
 fn probe_io_error(error: io::Error) -> ProbeError {
     if error.kind() == io::ErrorKind::PermissionDenied
-        || matches!(error.raw_os_error(), Some(1 | 13))
+        || matches!(error.raw_os_error(), Some(EPERM | EACCES))
     {
         ProbeError::PermissionDenied
     } else {

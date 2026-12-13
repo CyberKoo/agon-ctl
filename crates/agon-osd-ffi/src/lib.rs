@@ -1,5 +1,11 @@
 //! C ABI for native applications. See `include/agon_osd.h` for ownership rules.
 
+#[cfg(all(not(test), panic = "abort"))]
+compile_error!(
+    "agon-osd-ffi must be built with panic = \"unwind\" (use `--profile ffi`), \
+     otherwise panics cannot be caught across the C ABI boundary"
+);
+
 mod backend;
 mod capability;
 mod error;

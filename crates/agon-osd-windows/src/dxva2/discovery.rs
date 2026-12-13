@@ -4,7 +4,8 @@ use crate::{WindowsError, identity};
 use agon_osd::{DisplayInfo, parse_edid};
 use std::sync::atomic::{AtomicU64, Ordering};
 use windows_sys::Win32::Devices::Display::{
-    GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR,
+    DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
+    GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR,
 };
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
@@ -43,11 +44,12 @@ pub(crate) fn enumerate() -> Result<Vec<Dxva2Display>, WindowsError> {
         if result == 0 {
             continue;
         }
+        let mut batch = PhysicalMonitorBatch::new(physical);
         let device_path = monitor_device_path(monitor, count);
         // A physical handle cannot be matched to a particular interface when
         // either side has multiple entries. Never distribute one EDID to all.
         let edid = device_path.as_deref().and_then(read_edid_from_registry);
-        for monitor in physical {
+        while let Some(monitor) = batch.take_next() {
             let description = monitor.szPhysicalMonitorDescription;
             let name = wide_to_string(&description);
             let identity = edid.as_ref().and_then(|bytes| parse_edid(bytes));
@@ -78,6 +80,39 @@ pub(crate) fn enumerate() -> Result<Vec<Dxva2Display>, WindowsError> {
         }
     }
     Ok(displays)
+}
+
+struct PhysicalMonitorBatch {
+    monitors: Vec<PHYSICAL_MONITOR>,
+    consumed: usize,
+}
+
+impl PhysicalMonitorBatch {
+    fn new(monitors: Vec<PHYSICAL_MONITOR>) -> Self {
+        Self {
+            monitors,
+            consumed: 0,
+        }
+    }
+
+    fn take_next(&mut self) -> Option<PHYSICAL_MONITOR> {
+        if self.consumed >= self.monitors.len() {
+            return None;
+        }
+        let monitor = self.monitors[self.consumed];
+        self.consumed += 1;
+        Some(monitor)
+    }
+}
+
+impl Drop for PhysicalMonitorBatch {
+    fn drop(&mut self) {
+        let remaining = &self.monitors[self.consumed..];
+        if !remaining.is_empty() {
+            // SAFETY: unconsumed handles remain owned by this batch and are destroyed once.
+            unsafe { DestroyPhysicalMonitors(remaining.len() as u32, remaining.as_ptr()) };
+        }
+    }
 }
 
 unsafe extern "system" fn collect_monitor(

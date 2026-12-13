@@ -3,11 +3,14 @@ use crate::{Library, WindowsError};
 use agon_osd::{DisplayInfo, PacketTransport, TransportError, parse_edid};
 use agon_osd_windows_sys::nvapi::*;
 use std::rc::Rc;
+use std::sync::Mutex;
 
 const PROVIDER: &str = "NVIDIA NvAPI";
+static NVAPI_LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) struct NvProvider {
     _library: Rc<Library>,
+    unload: NvUnload,
     enum_gpus: NvEnumPhysicalGpus,
     connected_displays: NvGpuGetConnectedDisplayIds,
     gpu_and_output: NvSysGetGpuAndOutputIdFromDisplayId,
@@ -19,31 +22,52 @@ pub(crate) struct NvProvider {
 impl NvProvider {
     pub(crate) fn new() -> Result<Rc<Self>, WindowsError> {
         let library = Rc::new(Library::load(PROVIDER, &["nvapi64.dll", "nvapi.dll"])?);
-        let query: NvQueryInterface = library.symbol(c"nvapi_QueryInterface")?;
-        let initialize = interface::<NvInitialize>(query, NVAPI_INITIALIZE, "NvAPI_Initialize")?;
-        let enum_gpus = interface::<NvEnumPhysicalGpus>(
-            query,
-            NVAPI_ENUM_PHYSICAL_GPUS,
-            "NvAPI_EnumPhysicalGPUs",
-        )?;
-        let connected_displays = interface::<NvGpuGetConnectedDisplayIds>(
-            query,
-            NVAPI_GPU_GET_CONNECTED_DISPLAY_IDS,
-            "NvAPI_GPU_GetConnectedDisplayIds",
-        )?;
-        let gpu_and_output = interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
-            query,
-            NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
-            "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
-        )?;
-        let get_edid = interface::<NvGpuGetEdid>(query, NVAPI_GPU_GET_EDID, "NvAPI_GPU_GetEDID")?;
-        let i2c_read = interface::<NvI2cRead>(query, NVAPI_I2C_READ, "NvAPI_I2CRead")?;
-        let i2c_write = interface::<NvI2cWrite>(query, NVAPI_I2C_WRITE, "NvAPI_I2CWrite")?;
-        // SAFETY: the initialization function was returned by nvapi_QueryInterface.
+        // SAFETY: `nvapi_QueryInterface` and all resolved interface IDs match the documented
+        // NvAPI C ABI, and `library` remains loaded inside `NvProvider` until after `Drop`.
+        let (
+            initialize,
+            unload,
+            enum_gpus,
+            connected_displays,
+            gpu_and_output,
+            get_edid,
+            i2c_read,
+            i2c_write,
+        ) = unsafe {
+            let query: NvQueryInterface = library.symbol(c"nvapi_QueryInterface")?;
+            (
+                interface::<NvInitialize>(query, NVAPI_INITIALIZE, "NvAPI_Initialize")?,
+                interface::<NvUnload>(query, NVAPI_UNLOAD, "NvAPI_Unload")?,
+                interface::<NvEnumPhysicalGpus>(
+                    query,
+                    NVAPI_ENUM_PHYSICAL_GPUS,
+                    "NvAPI_EnumPhysicalGPUs",
+                )?,
+                interface::<NvGpuGetConnectedDisplayIds>(
+                    query,
+                    NVAPI_GPU_GET_CONNECTED_DISPLAY_IDS,
+                    "NvAPI_GPU_GetConnectedDisplayIds",
+                )?,
+                interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
+                    query,
+                    NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
+                    "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
+                )?,
+                interface::<NvGpuGetEdid>(query, NVAPI_GPU_GET_EDID, "NvAPI_GPU_GetEDID")?,
+                interface::<NvI2cRead>(query, NVAPI_I2C_READ, "NvAPI_I2CRead")?,
+                interface::<NvI2cWrite>(query, NVAPI_I2C_WRITE, "NvAPI_I2CWrite")?,
+            )
+        };
+        let _guard = NVAPI_LIFECYCLE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // SAFETY: the initialization function was returned by nvapi_QueryInterface and
+        // process-global NvAPI refcount transitions are serialized by `NVAPI_LIFECYCLE_LOCK`.
         let status = unsafe { initialize() };
         check(status, "NvAPI_Initialize")?;
         Ok(Rc::new(Self {
             _library: library,
+            unload,
             enum_gpus,
             connected_displays,
             gpu_and_output,
@@ -154,6 +178,17 @@ impl NvProvider {
     }
 }
 
+impl Drop for NvProvider {
+    fn drop(&mut self) {
+        let _guard = NVAPI_LIFECYCLE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // SAFETY: `Drop::drop` runs before `_library` is dropped, so the NvAPI module
+        // is still loaded while matching our earlier `NvAPI_Initialize` call.
+        unsafe { (self.unload)() };
+    }
+}
+
 pub(crate) struct NvDisplay {
     provider: Rc<NvProvider>,
     gpu: NvPhysicalGpuHandle,
@@ -212,11 +247,20 @@ impl PacketTransport for NvDisplay {
     }
 }
 
-fn interface<T: Copy>(
+/// # Safety
+///
+/// `T` must be a function pointer type matching the documented ABI and signature
+/// of the NvAPI interface `id`, and any returned pointer must not be invoked after
+/// the NvAPI module is unloaded.
+unsafe fn interface<T: Copy>(
     query: NvQueryInterface,
     id: u32,
     name: &'static str,
 ) -> Result<T, WindowsError> {
+    const {
+        assert!(std::mem::size_of::<T>() == std::mem::size_of::<*const ()>());
+        assert!(std::mem::align_of::<T>() == std::mem::align_of::<*const ()>());
+    }
     // SAFETY: NvAPI interface IDs are stable, and null is checked before converting the pointer.
     let address = unsafe { query(id) };
     if address.is_null() {
@@ -225,7 +269,8 @@ fn interface<T: Copy>(
             symbol: name,
         });
     }
-    // SAFETY: the caller chooses T to match the interface ID's documented function signature.
+    // SAFETY: the compile-time assertions guarantee pointer size/alignment, and the caller
+    // guarantees `T` matches the interface ID's documented function signature.
     Ok(unsafe { std::mem::transmute_copy(&address) })
 }
 
@@ -333,9 +378,14 @@ mod tests {
         }
     }
 
+    unsafe extern "C" fn unload() -> NvStatus {
+        NVAPI_OK
+    }
+
     fn provider() -> Rc<NvProvider> {
         Rc::new(NvProvider {
             _library: library(),
+            unload,
             enum_gpus,
             connected_displays: connected,
             gpu_and_output: convert,
@@ -389,11 +439,14 @@ mod tests {
 
     #[test]
     fn official_conversion_interface_id_resolves_with_cdecl_abi() {
-        let convert = interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
-            query,
-            NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
-            "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
-        )
+        // SAFETY: the test query returns `convert`, which matches the official C ABI.
+        let convert = unsafe {
+            interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
+                query,
+                NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
+                "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
+            )
+        }
         .unwrap();
         let mut gpu = std::ptr::null_mut();
         let mut output = 0;
@@ -409,15 +462,44 @@ mod tests {
 
     #[test]
     fn missing_conversion_interface_is_not_an_operation_error() {
-        let result = interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
-            missing,
-            NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
-            "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
-        );
+        // SAFETY: `missing` always returns null and never produces a callable function pointer.
+        let result = unsafe {
+            interface::<NvSysGetGpuAndOutputIdFromDisplayId>(
+                missing,
+                NVAPI_SYS_GET_GPU_AND_OUTPUT_ID_FROM_DISPLAY_ID,
+                "NvAPI_SYS_GetGpuAndOutputIdFromDisplayId",
+            )
+        };
         assert!(matches!(result, Err(WindowsError::MissingSymbol { .. })));
         assert!(matches!(
             check(-1, "operation"),
             Err(WindowsError::Call { code: -1, .. })
         ));
+    }
+
+    #[test]
+    fn provider_drop_invokes_nvapi_unload() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static UNLOAD_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "C" fn counting_unload() -> NvStatus {
+            UNLOAD_CALLS.fetch_add(1, Ordering::SeqCst);
+            NVAPI_OK
+        }
+
+        UNLOAD_CALLS.store(0, Ordering::SeqCst);
+        let provider = Rc::new(NvProvider {
+            _library: library(),
+            unload: counting_unload,
+            enum_gpus,
+            connected_displays: connected,
+            gpu_and_output: convert,
+            get_edid,
+            i2c_read: i2c,
+            i2c_write: i2c,
+        });
+        drop(provider);
+        assert_eq!(UNLOAD_CALLS.load(Ordering::SeqCst), 1);
     }
 }
