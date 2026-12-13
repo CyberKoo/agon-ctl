@@ -4,7 +4,7 @@
 mod displays;
 
 use crate::error::ApiError;
-use agon_osd::{DisplayInfo, Feature, VcpValue};
+use agon_osd::{Action, DisplayInfo, Feature, VcpValue};
 use displays::Displays;
 
 #[cfg(target_os = "linux")]
@@ -20,6 +20,8 @@ pub(crate) trait Backend {
     fn set(&mut self, id: &str, feature: Feature, value: u16) -> Result<VcpValue, ApiError>;
     fn probe(&mut self, id: &str, feature: Feature) -> Result<Option<VcpValue>, ApiError>;
     fn capabilities(&mut self, id: &str, feature: Feature) -> Result<Vec<u8>, ApiError>;
+    fn action_supported(&mut self, id: &str, action: Action) -> Result<bool, ApiError>;
+    fn trigger(&mut self, id: &str, action: Action) -> Result<(), ApiError>;
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
@@ -75,5 +77,19 @@ impl Backend for NativeBackend {
             .listed_values_for(feature)
             .unwrap_or(&[])
             .to_vec())
+    }
+
+    fn action_supported(&mut self, id: &str, action: Action) -> Result<bool, ApiError> {
+        self.displays
+            .display(id)?
+            .supports_action(action)
+            .map_err(Into::into)
+    }
+
+    fn trigger(&mut self, id: &str, action: Action) -> Result<(), ApiError> {
+        self.displays
+            .display(id)?
+            .trigger(action)
+            .map_err(Into::into)
     }
 }

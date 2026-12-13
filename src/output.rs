@@ -1,5 +1,5 @@
 use crate::platform::NativeDisplay;
-use agon_osd::{Feature, ValueDomain, VcpValue};
+use agon_osd::{Action, Feature, ValueDomain, VcpValue};
 
 pub(crate) fn displays(displays: &[NativeDisplay]) {
     if displays.is_empty() {
@@ -70,6 +70,16 @@ pub(crate) fn features() {
     }
 }
 
+pub(crate) fn actions() {
+    for action in Action::ALL {
+        let definition = action.definition();
+        println!(
+            "{:<24} {:<12} write {}",
+            definition.name, definition.address, definition.value
+        );
+    }
+}
+
 fn joined_names(values: &[agon_osd::NamedValue]) -> String {
     values
         .iter()
@@ -110,6 +120,19 @@ pub(crate) fn capability_value(feature: Feature, value: VcpValue, capabilities: 
             definition.name, value.current, value.maximum, support, capabilities
         );
     }
+}
+
+pub(crate) fn capability_action(action: Action, supported: bool) {
+    let definition = action.definition();
+    println!("{}: action supported={}", definition.name, supported);
+}
+
+pub(crate) fn triggered(action: Action) {
+    let definition = action.definition();
+    println!(
+        "{}: triggered (address={} value={})",
+        definition.name, definition.address, definition.value
+    );
 }
 
 fn joined_capabilities(capabilities: &[u8]) -> String {

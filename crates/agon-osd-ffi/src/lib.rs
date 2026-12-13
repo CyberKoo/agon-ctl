@@ -7,6 +7,7 @@ compile_error!(
 );
 
 mod abi;
+mod action;
 mod backend;
 mod capability;
 mod display;
@@ -15,6 +16,7 @@ mod feature;
 mod session;
 
 pub use abi::{AgonError, AgonStatus, agon_error_destroy, agon_error_message};
+pub use action::*;
 pub use capability::*;
 pub use display::{
     AgonDisplayInfo, AgonDisplayList, agon_display_list_count, agon_display_list_destroy,
@@ -34,7 +36,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[cfg(test)]
 use abi::{c_string, input_string};
 #[cfg(test)]
-use agon_osd::{DisplayInfo, Feature};
+use agon_osd::{Action, DisplayInfo, Feature};
 #[cfg(test)]
 use std::ffi::{CStr, CString};
 #[cfg(test)]
@@ -58,7 +60,7 @@ impl From<VcpValue> for AgonValue {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn agon_abi_version() -> u32 {
-    2
+    3
 }
 
 /// Creates a session and its dedicated hardware thread.

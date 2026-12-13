@@ -2,7 +2,7 @@
 
 use crate::abi::input_string;
 use crate::error::{ApiError, INVALID_ARGUMENT};
-use agon_osd::Feature;
+use agon_osd::{Action, Feature};
 use std::ffi::c_char;
 
 /// Opaque session owning a serialized hardware worker.
@@ -29,11 +29,30 @@ pub(crate) unsafe fn request_inputs<'a>(
     Ok((&session.inner, id, feature))
 }
 
+/// # Safety
+/// Non-null `session`, `id`, and `action` pointers must follow the `agon_osd.h` call contract.
+pub(crate) unsafe fn action_request_inputs<'a>(
+    session: *mut AgonSession,
+    id: *const c_char,
+    action: *const c_char,
+) -> Result<(&'a Session, String, Action), ApiError> {
+    // SAFETY: a non-null session must be a live handle for the duration of the call.
+    let session = unsafe { session.as_ref() }
+        .ok_or_else(|| ApiError::new(INVALID_ARGUMENT, "session is NULL"))?;
+    // SAFETY: input validity is part of this export's contract.
+    let id = unsafe { input_string(id, "display ID") }?;
+    // SAFETY: input validity is part of this export's contract.
+    let name = unsafe { input_string(action, "action name") }?;
+    let action = Action::from_name(&name)
+        .ok_or_else(|| ApiError::new(INVALID_ARGUMENT, format!("unknown action: {name}")))?;
+    Ok((&session.inner, id, action))
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 mod implementation {
     use crate::backend::Backend;
     use crate::error::ApiError;
-    use agon_osd::{DisplayInfo, Feature, VcpValue};
+    use agon_osd::{Action, DisplayInfo, Feature, VcpValue};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::mpsc::{self, Receiver, SyncSender};
     use std::thread::{self, JoinHandle};
@@ -47,6 +66,8 @@ mod implementation {
         Set(String, Feature, u16, Reply<VcpValue>),
         Probe(String, Feature, Reply<Option<VcpValue>>),
         Capabilities(String, Feature, Reply<Vec<u8>>),
+        ActionSupported(String, Action, Reply<bool>),
+        Trigger(String, Action, Reply<()>),
     }
 
     pub(crate) struct Session {
@@ -139,6 +160,18 @@ mod implementation {
         ) -> Result<Vec<u8>, ApiError> {
             self.request(|reply| Command::Capabilities(id, feature, reply))
         }
+
+        pub(crate) fn action_supported(
+            &self,
+            id: String,
+            action: Action,
+        ) -> Result<bool, ApiError> {
+            self.request(|reply| Command::ActionSupported(id, action, reply))
+        }
+
+        pub(crate) fn trigger(&self, id: String, action: Action) -> Result<(), ApiError> {
+            self.request(|reply| Command::Trigger(id, action, reply))
+        }
     }
 
     fn worker_stopped() -> ApiError {
@@ -177,6 +210,12 @@ mod implementation {
                 Command::Capabilities(id, feature, reply) => {
                     let _ = reply.send(backend.capabilities(&id, feature));
                 }
+                Command::ActionSupported(id, action, reply) => {
+                    let _ = reply.send(backend.action_supported(&id, action));
+                }
+                Command::Trigger(id, action, reply) => {
+                    let _ = reply.send(backend.trigger(&id, action));
+                }
             }
         }
         // `backend` and its handles are dropped here, on their owning thread.
@@ -208,6 +247,8 @@ mod implementation {
             Read(ThreadId, String, Feature),
             Set(ThreadId, String, Feature, u16),
             Probe(ThreadId, String, Feature),
+            ActionSupported(ThreadId, String, Action),
+            Trigger(ThreadId, String, Action),
             Drop(ThreadId),
         }
 
@@ -303,6 +344,22 @@ mod implementation {
                 self.check_id(id)?;
                 Ok(vec![0, 2, 4])
             }
+
+            fn action_supported(&mut self, id: &str, action: Action) -> Result<bool, ApiError> {
+                self.record(Event::ActionSupported(
+                    thread::current().id(),
+                    id.into(),
+                    action,
+                ));
+                self.check_id(id)?;
+                Ok(action == Action::PixelRefresh)
+            }
+
+            fn trigger(&mut self, id: &str, action: Action) -> Result<(), ApiError> {
+                self.record(Event::Trigger(thread::current().id(), id.into(), action));
+                self.check_id(id)?;
+                Ok(())
+            }
         }
 
         impl Drop for Mock {
@@ -329,6 +386,8 @@ mod implementation {
                     | Event::Read(id, ..)
                     | Event::Set(id, ..)
                     | Event::Probe(id, ..)
+                    | Event::ActionSupported(id, ..)
+                    | Event::Trigger(id, ..)
                     | Event::Drop(id) => id,
                 };
                 assert_eq!(id, owner);
@@ -380,6 +439,14 @@ mod implementation {
                 session.probe("display".into(), Feature::Gamma).unwrap(),
                 None
             );
+            assert!(
+                session
+                    .action_supported("display".into(), Action::PixelRefresh)
+                    .unwrap()
+            );
+            session
+                .trigger("display".into(), Action::PixelRefresh)
+                .unwrap();
             assert_eq!(
                 session
                     .read("missing".into(), Feature::Gamma)
@@ -403,6 +470,16 @@ mod implementation {
                 65
             )));
             assert!(events.contains(&Event::Probe(owner, "display".into(), Feature::Gamma)));
+            assert!(events.contains(&Event::ActionSupported(
+                owner,
+                "display".into(),
+                Action::PixelRefresh
+            )));
+            assert!(events.contains(&Event::Trigger(
+                owner,
+                "display".into(),
+                Action::PixelRefresh
+            )));
         }
 
         #[test]
@@ -591,7 +668,7 @@ mod implementation {
 #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows", test)))]
 mod implementation {
     use crate::error::{ApiError, UNSUPPORTED_PLATFORM};
-    use agon_osd::{DisplayInfo, Feature, VcpValue};
+    use agon_osd::{Action, DisplayInfo, Feature, VcpValue};
 
     pub(crate) struct Session;
 
@@ -632,6 +709,16 @@ mod implementation {
             _id: String,
             _feature: Feature,
         ) -> Result<Vec<u8>, ApiError> {
+            Err(unsupported())
+        }
+        pub(crate) fn action_supported(
+            &self,
+            _id: String,
+            _action: Action,
+        ) -> Result<bool, ApiError> {
+            Err(unsupported())
+        }
+        pub(crate) fn trigger(&self, _id: String, _action: Action) -> Result<(), ApiError> {
             Err(unsupported())
         }
     }

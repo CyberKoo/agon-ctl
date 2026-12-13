@@ -1,5 +1,5 @@
 use super::*;
-use agon_osd::{Address, CapabilityFragment, DdcError, DdcTransport, VcpValue};
+use agon_osd::{Action, Address, CapabilityFragment, DdcError, DdcTransport, VcpValue};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -125,4 +125,56 @@ fn replacement_rebuilds_connections_and_invalidates_capabilities() {
     assert_eq!(listed_values(&mut displays, "display"), [2]);
     assert_eq!(old_requests.get(), 2);
     assert_eq!(new_requests.get(), 2);
+}
+
+#[test]
+fn supports_action_reuses_display_capability_cache_without_rereading() {
+    let (bare, bare_requests) = CapabilityTransport::new("(vcp(60(01) E2A036))");
+    let (valued, valued_requests) = CapabilityTransport::new("(vcp(60(02) E2A036(00 01)))");
+    let (missing, missing_requests) = CapabilityTransport::new("(vcp(60(03)))");
+    let mut displays = Displays::new();
+    displays.replace(vec![
+        (info("bare"), bare),
+        (info("valued"), valued),
+        (info("missing"), missing),
+    ]);
+
+    assert_eq!(listed_values(&mut displays, "bare"), [1]);
+    let bare_after_cap = bare_requests.get();
+    assert_eq!(
+        displays
+            .display("bare")
+            .unwrap()
+            .supports_action(Action::PixelRefresh),
+        Ok(true)
+    );
+    assert_eq!(bare_requests.get(), bare_after_cap);
+
+    assert_eq!(
+        displays
+            .display("valued")
+            .unwrap()
+            .supports_action(Action::PixelRefresh),
+        Ok(true)
+    );
+    let valued_after_action = valued_requests.get();
+    assert_eq!(listed_values(&mut displays, "valued"), [2]);
+    assert_eq!(valued_requests.get(), valued_after_action);
+
+    assert_eq!(
+        displays
+            .display("missing")
+            .unwrap()
+            .supports_action(Action::PixelRefresh),
+        Ok(false)
+    );
+    let missing_after_action = missing_requests.get();
+    assert_eq!(
+        displays
+            .display("missing")
+            .unwrap()
+            .supports_action(Action::PixelRefresh),
+        Ok(false)
+    );
+    assert_eq!(missing_requests.get(), missing_after_action);
 }

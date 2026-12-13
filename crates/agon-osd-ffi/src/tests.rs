@@ -4,7 +4,7 @@ use error::*;
 
 #[test]
 fn abi_version_and_value_layout_match_header() {
-    assert_eq!(agon_abi_version(), 2);
+    assert_eq!(agon_abi_version(), 3);
     assert_eq!(std::mem::size_of::<AgonValue>(), 4);
     assert_eq!(std::mem::align_of::<AgonValue>(), 2);
     assert_eq!(
@@ -174,6 +174,53 @@ fn null_session_and_output_arguments_return_owned_errors() {
         );
         agon_error_destroy(error);
 
+        supported = 99;
+        assert_eq!(
+            agon_action_supported(
+                ptr::null_mut(),
+                c"display".as_ptr(),
+                c"pixel-refresh".as_ptr(),
+                &mut supported,
+                &mut error
+            ),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(supported, 0);
+        assert_eq!(
+            CStr::from_ptr(agon_error_message(error)).to_bytes(),
+            b"session is NULL"
+        );
+        agon_error_destroy(error);
+        assert_eq!(
+            agon_action_supported(
+                ptr::null_mut(),
+                c"display".as_ptr(),
+                c"pixel-refresh".as_ptr(),
+                ptr::null_mut(),
+                &mut error
+            ),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            CStr::from_ptr(agon_error_message(error)).to_bytes(),
+            b"output pointer is NULL"
+        );
+        agon_error_destroy(error);
+        assert_eq!(
+            agon_action_trigger(
+                ptr::null_mut(),
+                c"display".as_ptr(),
+                c"pixel-refresh".as_ptr(),
+                &mut error
+            ),
+            INVALID_ARGUMENT
+        );
+        assert_eq!(
+            CStr::from_ptr(agon_error_message(error)).to_bytes(),
+            b"session is NULL"
+        );
+        agon_error_destroy(error);
+
         assert_eq!(
             agon_read(
                 ptr::null_mut(),
@@ -292,6 +339,31 @@ fn native_session_creation_and_destruction_work_without_enumeration() {
             DISPLAY_NOT_FOUND
         );
         assert!(capabilities.is_null());
+        assert!(!error.is_null());
+        agon_error_destroy(error);
+        let mut supported = 99;
+        assert_eq!(
+            agon_action_supported(
+                session,
+                c"missing".as_ptr(),
+                c"pixel-refresh".as_ptr(),
+                &mut supported,
+                &mut error
+            ),
+            DISPLAY_NOT_FOUND
+        );
+        assert_eq!(supported, 0);
+        assert!(!error.is_null());
+        agon_error_destroy(error);
+        assert_eq!(
+            agon_action_trigger(
+                session,
+                c"missing".as_ptr(),
+                c"pixel-refresh".as_ptr(),
+                &mut error
+            ),
+            DISPLAY_NOT_FOUND
+        );
         assert!(!error.is_null());
         agon_error_destroy(error);
         agon_session_destroy(session);
@@ -549,6 +621,45 @@ fn metadata_invalid_indices_and_null_outputs_are_rejected_and_reset() {
 }
 
 #[test]
+fn all_actions_match_core_metadata_and_reject_invalid_indices() {
+    assert_eq!(agon_action_count(), Action::ALL.len());
+    assert_eq!(agon_action_count(), 1);
+    for (index, action) in Action::ALL.iter().enumerate() {
+        let definition = action.definition();
+        let mut info = AgonActionInfo::default();
+        // SAFETY: outputs are writable and returned strings have library lifetime.
+        unsafe {
+            assert_eq!(agon_action_get(index, &mut info), OK);
+            assert_eq!(CStr::from_ptr(info.name).to_str().unwrap(), definition.name);
+            assert_eq!(
+                CStr::from_ptr(info.address).to_str().unwrap(),
+                definition.address.to_string()
+            );
+            assert_eq!(info.value, definition.value);
+            let mut again = AgonActionInfo::default();
+            assert_eq!(agon_action_get(index, &mut again), OK);
+            assert_eq!(info.name, again.name);
+            assert_eq!(info.address, again.address);
+        }
+    }
+    // SAFETY: all non-NULL outputs are writable; static sentinel strings are live.
+    unsafe {
+        for index in [agon_action_count(), usize::MAX] {
+            let mut info = AgonActionInfo {
+                name: c"old".as_ptr(),
+                address: c"old".as_ptr(),
+                value: 99,
+            };
+            assert_eq!(agon_action_get(index, &mut info), INVALID_ARGUMENT);
+            assert!(info.name.is_null());
+            assert!(info.address.is_null());
+            assert_eq!(info.value, 0);
+        }
+        assert_eq!(agon_action_get(0, ptr::null_mut()), INVALID_ARGUMENT);
+    }
+}
+
+#[test]
 fn maximum_selected_named_value_lists_own_strings_and_validate_inputs() {
     let index_of = |feature| {
         Feature::ALL
@@ -752,6 +863,8 @@ mod worker_abi {
         Set(String, Feature, u16),
         Probe(String, Feature),
         Capabilities(String, Feature),
+        ActionSupported(String, Action),
+        Trigger(String, Action),
         Drop,
     }
 
@@ -860,6 +973,27 @@ mod worker_abi {
             } else {
                 Vec::new()
             })
+        }
+
+        fn action_supported(&mut self, id: &str, action: Action) -> Result<bool, ApiError> {
+            self.record(Event::ActionSupported(id.into(), action));
+            self.check_id(id)?;
+            Ok(self.current != 97)
+        }
+
+        fn trigger(&mut self, id: &str, action: Action) -> Result<(), ApiError> {
+            self.record(Event::Trigger(id.into(), action));
+            self.check_id(id)?;
+            if self.current == 96 {
+                return Err(
+                    OsdError::WriteUncertain(DdcError::Transport(TransportError::Io {
+                        operation: "mock trigger write",
+                        code: 5,
+                    }))
+                    .into(),
+                );
+            }
+            Ok(())
         }
     }
 
@@ -1046,6 +1180,26 @@ mod worker_abi {
             assert!(error.is_null());
             assert_eq!(agon_capability_list_count(capabilities), 3);
 
+            supported = 99;
+            assert_eq!(
+                agon_action_supported(
+                    session,
+                    info.id,
+                    c"pixel-refresh".as_ptr(),
+                    &mut supported,
+                    &mut error
+                ),
+                OK
+            );
+            assert!(error.is_null());
+            assert_eq!(supported, 1);
+
+            assert_eq!(
+                agon_action_trigger(session, info.id, c"pixel-refresh".as_ptr(), &mut error),
+                OK
+            );
+            assert!(error.is_null());
+
             assert_eq!(
                 agon_session_refresh(session, &mut replacement, &mut error),
                 OK
@@ -1070,6 +1224,8 @@ mod worker_abi {
                     Event::Probe("display-écran".into(), brightness),
                     Event::Probe("display-écran".into(), unsupported),
                     Event::Capabilities("display-écran".into(), Feature::ColorGamut),
+                    Event::ActionSupported("display-écran".into(), Action::PixelRefresh),
+                    Event::Trigger("display-écran".into(), Action::PixelRefresh),
                     Event::Refresh,
                     Event::Drop,
                 ],
@@ -1293,6 +1449,143 @@ mod worker_abi {
                 Event::Set("display-écran".into(), brightness, 101),
                 Event::Set("display-écran".into(), brightness, 52),
                 Event::Read("display-écran".into(), brightness),
+                Event::Drop,
+            ],
+        );
+    }
+
+    #[test]
+    fn exported_action_calls_validate_inputs_and_preserve_supported_and_write_uncertain() {
+        let (session, events) = mock_session();
+        let invalid_utf8 = [0xff_u8, 0];
+        let id = c"display-écran".as_ptr();
+        let action = c"pixel-refresh".as_ptr();
+        let mut error = ptr::null_mut();
+        let cases = [
+            (ptr::null(), action, INVALID_ARGUMENT, "display ID is NULL"),
+            (
+                c"".as_ptr(),
+                action,
+                INVALID_ARGUMENT,
+                "display ID is empty",
+            ),
+            (
+                invalid_utf8.as_ptr().cast(),
+                action,
+                INVALID_ARGUMENT,
+                "display ID is not UTF-8",
+            ),
+            (id, ptr::null(), INVALID_ARGUMENT, "action name is NULL"),
+            (id, c"".as_ptr(), INVALID_ARGUMENT, "action name is empty"),
+            (
+                id,
+                invalid_utf8.as_ptr().cast(),
+                INVALID_ARGUMENT,
+                "action name is not UTF-8",
+            ),
+            (
+                id,
+                c"brightness".as_ptr(),
+                INVALID_ARGUMENT,
+                "unknown action: brightness",
+            ),
+            (
+                c"missing".as_ptr(),
+                action,
+                DISPLAY_NOT_FOUND,
+                "display not found: missing",
+            ),
+        ];
+        // SAFETY: session is live; inputs are NULL or live NUL-terminated arrays,
+        // including deliberate invalid UTF-8. Outputs never overlap.
+        unsafe {
+            for (id, action, expected, message) in cases {
+                let before = events.lock().unwrap().len();
+                let mut supported = 99;
+                assert_eq!(
+                    agon_action_supported(session, id, action, &mut supported, &mut error),
+                    expected,
+                    "supported: {message}"
+                );
+                assert_eq!(supported, 0);
+                assert_eq!(take_error(&mut error), message);
+                assert_eq!(
+                    events.lock().unwrap().len(),
+                    before + usize::from(expected == DISPLAY_NOT_FOUND)
+                );
+
+                let before = events.lock().unwrap().len();
+                assert_eq!(
+                    agon_action_trigger(session, id, action, &mut error),
+                    expected,
+                    "trigger: {message}"
+                );
+                assert_eq!(take_error(&mut error), message);
+                assert_eq!(
+                    events.lock().unwrap().len(),
+                    before + usize::from(expected == DISPLAY_NOT_FOUND)
+                );
+            }
+
+            // Flip mock state to current=97 (unsupported) and current=96 (write uncertain).
+            let mut value = AgonValue::default();
+            assert_eq!(
+                agon_set(
+                    session,
+                    id,
+                    c"brightness".as_ptr(),
+                    97,
+                    &mut value,
+                    &mut error
+                ),
+                OK
+            );
+            assert!(error.is_null());
+            let mut supported = 99;
+            assert_eq!(
+                agon_action_supported(session, id, action, &mut supported, &mut error),
+                OK
+            );
+            assert!(error.is_null());
+            assert_eq!(supported, 0);
+
+            assert_eq!(
+                agon_set(
+                    session,
+                    id,
+                    c"brightness".as_ptr(),
+                    96,
+                    &mut value,
+                    &mut error
+                ),
+                OK
+            );
+            assert!(error.is_null());
+            assert_eq!(
+                agon_action_trigger(session, id, action, &mut error),
+                WRITE_UNCERTAIN
+            );
+            assert_eq!(
+                take_error(&mut error),
+                OsdError::WriteUncertain(DdcError::Transport(TransportError::Io {
+                    operation: "mock trigger write",
+                    code: 5,
+                }))
+                .to_string()
+            );
+
+            agon_session_destroy(session);
+        }
+        assert_worker_events(
+            &events,
+            &[
+                Event::Create,
+                Event::ActionSupported("missing".into(), Action::PixelRefresh),
+                Event::Trigger("missing".into(), Action::PixelRefresh),
+                Event::Set("display-écran".into(), Feature::Brightness, 97),
+                Event::ActionSupported("display-écran".into(), Action::PixelRefresh),
+                Event::Set("display-écran".into(), Feature::Brightness, 96),
+                Event::Trigger("display-écran".into(), Action::PixelRefresh),
                 Event::Drop,
             ],
         );

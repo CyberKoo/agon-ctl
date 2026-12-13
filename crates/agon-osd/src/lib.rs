@@ -1,3 +1,4 @@
+mod action;
 mod address;
 mod capability;
 mod ddc;
@@ -10,6 +11,7 @@ mod protocol;
 mod transport;
 mod value;
 
+pub use action::{Action, ActionDefinition};
 pub use address::Address;
 pub use capability::{CapabilityParseError, DeviceCapabilities};
 pub use display::DisplayInfo;

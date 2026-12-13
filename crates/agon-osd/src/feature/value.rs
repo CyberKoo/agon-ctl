@@ -143,7 +143,7 @@ impl fmt::Display for ValueParseError {
 
 impl Error for ValueParseError {}
 
-pub(super) fn matches_normalized(input: &str, canonical: &str) -> bool {
+pub(crate) fn matches_normalized(input: &str, canonical: &str) -> bool {
     let input = input.trim().as_bytes();
     let canonical = canonical.as_bytes();
     input.len() == canonical.len()

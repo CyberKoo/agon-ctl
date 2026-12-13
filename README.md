@@ -16,7 +16,7 @@
 | 色彩 | 色域、六轴饱和度、六轴色相 |
 | 灯效与辅助 | 灯效、灯效模式、准星、帧计数器、狙击镜 |
 | 高级图像设置 | 局部调光、Shadow Boost、Adaptive Sync、SpotLight、NightSight、ClearSight、LifeGlow、AutoVision |
-| 面板维护 | 像素偏移、屏保、多徽标保护、边界变暗、任务栏变暗、热保护、自动像素刷新 |
+| 面板维护 | 像素偏移、屏保、多徽标保护、边界变暗、任务栏变暗、热保护、自动像素刷新、手动像素刷新（一次性动作） |
 | 其他 | Daisy Chain 等 |
 
 每项功能的开放情况由显示器固件和当前连接方式共同决定，程序通过运行时探测展示实际能力。
@@ -121,6 +121,14 @@ agon-ctl features
 
 该命令列出功能名称、DDC 地址以及可接受的命名值。HDR 和 LightFXMode 按 `maximum` 条件列出多套名称表；实际读取和写入时使用显示器本次回报的 `maximum` 选择对应表。
 
+### 查看一次性动作定义
+
+```bash
+agon-ctl actions
+```
+
+该命令列出一次性触发动作的名称、DDC 地址与写入值（如 `pixel-refresh`）。
+
 ### 探测显示器功能
 
 ```bash
@@ -138,7 +146,7 @@ gamma: current=0 (gamma1) max=2 support=capability-list capabilities=[0, 1, 2, 3
 hdr-mode: current=0 (off) max=3 support=maximum capabilities=[0, 1, 2, 3, 4, 6]
 ```
 
-`support` 来自核心 `Feature::support_path()`：`SupportPath::CapabilityList` 输出 `capability-list`，表示按能力串显式列表判定；`SupportPath::Maximum` 输出 `maximum`，表示按 `maximum` 规则判定；其余功能输出 `not-applicable`。`capabilities` 是设备在该功能地址下显式上报的十进制值列表，完整保留设备原始顺序和内容，独立于本地名称表和 `maximum`。`capabilities=[]` 表示该地址缺少显式值列表；能力串读取失败或被当前通道拒绝时，命令另发警告。
+`support` 来自核心 `Feature::support_path()`：`SupportPath::CapabilityList` 输出 `capability-list`，表示按能力串显式列表判定；`SupportPath::Maximum` 输出 `maximum`，表示按 `maximum` 规则判定；其余功能输出 `not-applicable`。`capabilities` 是设备在该功能地址下显式上报的十进制值列表，完整保留设备原始顺序和内容，独立于本地名称表和 `maximum`。`capabilities=[]` 表示该地址缺少显式值列表；能力串读取失败或被当前通道拒绝时，命令另发警告。能力串可用时，命令还会基于同一份能力快照输出一次性动作的支持状态（如 `pixel-refresh: action supported=true`）。
 
 ### 读取功能
 
@@ -179,6 +187,14 @@ agon-ctl set brightness 0x28
 亮度等纯数值功能以显示器返回的最大值为上限。命名型功能支持名称表中的名称和直接输入的 `u16` 数值，按输入值下发。
 
 写入只发送一次，成功后再次读取并显示结果。若提示写入结果待确认，或写入完成但回读失败，设置可能已经生效。此时应先执行 `get` 检查，再根据当前值决定后续操作；输入源切换和面板维护操作尤其需要先确认状态。
+
+### 触发一次性动作
+
+```bash
+agon-ctl trigger pixel-refresh
+```
+
+触发命令直接发送单帧写报文，不做预读、回读或自动重试；传输异常会返回写入结果待确认错误。执行前可先用 `agon-ctl capabilities` 确认目标显示器支持该动作。
 
 ### 多显示器选择
 

@@ -4,7 +4,7 @@ mod values;
 
 use crate::Address;
 use std::fmt;
-use value::matches_normalized;
+pub(crate) use value::matches_normalized;
 use values::*;
 
 pub use support::SupportPath;

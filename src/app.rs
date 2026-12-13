@@ -1,7 +1,7 @@
 use crate::cli::Command;
 use crate::output;
 use crate::platform::{NativeDisplay, PlatformError, enumerate};
-use agon_osd::{Feature, Osd, OsdError};
+use agon_osd::{Action, Feature, Osd, OsdError};
 use std::error::Error;
 use std::fmt;
 
@@ -15,6 +15,10 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
             output::features();
             Ok(())
         }
+        Command::Actions => {
+            output::actions();
+            Ok(())
+        }
         Command::Capabilities { display } => {
             let display = select_display(display.as_deref())?;
             output::display(&display);
@@ -25,7 +29,7 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
                 Ok(capabilities) => Some(capabilities.clone()),
                 Err(OsdError::Ddc(error)) if error.is_unsupported() => {
                     eprintln!(
-                        "warning: capability string unavailable; capabilities lists are empty"
+                        "warning: capability string unavailable; capabilities lists are empty and action support is unknown"
                     );
                     None
                 }
@@ -50,6 +54,14 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
                         eprintln!("{feature}: error: {error}");
                         failures += 1;
                     }
+                }
+            }
+            if let Some(ref capabilities) = capabilities {
+                for action in Action::ALL {
+                    output::capability_action(
+                        *action,
+                        capabilities.contains(action.definition().address),
+                    );
                 }
             }
             if supported == 0 && failures == 0 {
@@ -77,6 +89,13 @@ pub(crate) fn run(command: Command) -> Result<(), AppError> {
             output::display(&display);
             let value = Osd::new(display).set_from_str(feature, &value)?;
             output::value(feature, value);
+            Ok(())
+        }
+        Command::Trigger { display, action } => {
+            let display = select_display(display.as_deref())?;
+            output::display(&display);
+            Osd::new(display).trigger(action)?;
+            output::triggered(action);
             Ok(())
         }
     }

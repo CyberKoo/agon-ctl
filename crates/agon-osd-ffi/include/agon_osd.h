@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define AGON_ABI_VERSION 2u
+#define AGON_ABI_VERSION 3u
 
 typedef uint32_t agon_status_t;
 #define AGON_OK 0u
@@ -55,13 +55,20 @@ typedef struct {
     const char *address;
 } agon_feature_info_t;
 
+/* UTF-8 strings borrowed for the lifetime of the library. */
+typedef struct {
+    const char *name;
+    const char *address;
+    uint16_t value;
+} agon_action_info_t;
+
 typedef struct {
     const char *name;
     uint16_t value;
 } agon_named_value_t;
 
 /*
- * ABI v2. Native backends: macOS, Linux and Windows.
+ * ABI v3. Native backends: macOS, Linux and Windows.
  * Functions are synchronous. Run device calls off the UI thread.
  * A session serializes hardware work on its own dedicated Rust thread.
  * Calls may share a session; destroy requires all callers to finish first.
@@ -145,6 +152,29 @@ agon_status_t agon_capability_list_get(const agon_capability_list_t *list,
                                        size_t index,
                                        uint8_t *out_value);
 void agon_capability_list_destroy(agon_capability_list_t *list);
+
+size_t agon_action_count(void);
+agon_status_t agon_action_get(size_t index, agon_action_info_t *out_info);
+
+/*
+ * Checks whether the display advertises the action address in its capability
+ * string (bare code or explicit value list), reusing the session's cached
+ * capability snapshot. Sets out_supported to 1 when present, 0 when absent.
+ */
+agon_status_t agon_action_supported(agon_session_t *session,
+                                    const char *display_id,
+                                    const char *action_name,
+                                    uint8_t *out_supported,
+                                    agon_error_t **out_error);
+
+/*
+ * Triggers a one-shot action with a single write packet, without pre-read,
+ * readback, or retry. Transport I/O failures return AGON_WRITE_UNCERTAIN.
+ */
+agon_status_t agon_action_trigger(agon_session_t *session,
+                                  const char *display_id,
+                                  const char *action_name,
+                                  agon_error_t **out_error);
 
 /* Error messages are UTF-8, borrowed until agon_error_destroy. NULL maps to "". */
 const char *agon_error_message(const agon_error_t *error);

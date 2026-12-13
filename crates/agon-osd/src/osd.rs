@@ -1,6 +1,9 @@
 use crate::capability::CapabilityCache;
 use crate::ddc::DdcClient;
-use crate::{DdcError, DdcTransport, DeviceCapabilities, Feature, OsdError, ValueDomain, VcpValue};
+use crate::{
+    Action, Address, DdcError, DdcTransport, DeviceCapabilities, Feature, OsdError, ValueDomain,
+    VcpValue,
+};
 
 pub struct Osd<T> {
     ddc: DdcClient<T>,
@@ -57,21 +60,36 @@ impl<T: DdcTransport> Osd<T> {
                 maximum: before.maximum,
             });
         }
-        self.ddc
-            .write(address, value)
-            .map_err(|error| match error {
-                DdcError::Transport(
-                    crate::TransportError::Io { .. } | crate::TransportError::UnexpectedEof(_),
-                ) => OsdError::WriteUncertain(error),
-                _ => OsdError::Ddc(error),
-            })?;
+        self.write_value(address, value)?;
         self.ddc.read(address).map_err(OsdError::ReadbackFailed)
+    }
+
+    fn write_value(&mut self, address: Address, value: u16) -> Result<(), OsdError> {
+        self.ddc.write(address, value).map_err(|error| match error {
+            DdcError::Transport(
+                crate::TransportError::Io { .. } | crate::TransportError::UnexpectedEof(_),
+            ) => OsdError::WriteUncertain(error),
+            _ => OsdError::Ddc(error),
+        })
     }
 
     /// Returns this connection's capability snapshot, reading it on first use.
     /// Read and parse errors are not cached, so a later call starts over.
     pub fn read_capabilities(&mut self) -> Result<&DeviceCapabilities, OsdError> {
         self.capabilities.get_or_read(&mut self.ddc)
+    }
+
+    pub fn supports_action(&mut self, action: Action) -> Result<bool, OsdError> {
+        Ok(self
+            .read_capabilities()?
+            .contains(action.definition().address))
+    }
+
+    /// Triggers a one-shot action by sending a single write command without
+    /// pre-read, readback, or retry.
+    pub fn trigger(&mut self, action: Action) -> Result<(), OsdError> {
+        let definition = action.definition();
+        self.write_value(definition.address, definition.value)
     }
 
     pub fn probe(&mut self, feature: Feature) -> Result<Option<VcpValue>, OsdError> {
@@ -95,6 +113,7 @@ mod tests {
         write_plan: Vec<Result<(), TransportError>>,
         read_plan: Vec<Result<(), TransportError>>,
         writes: Vec<Vec<u8>>,
+        reads: usize,
     }
 
     impl MockTransport {
@@ -116,6 +135,7 @@ mod tests {
                 write_plan: Vec::new(),
                 read_plan: Vec::new(),
                 writes: Vec::new(),
+                reads: 0,
             }
         }
 
@@ -135,6 +155,7 @@ mod tests {
         }
 
         fn read_packet(&mut self, response: &mut [u8]) -> Result<(), TransportError> {
+            self.reads += 1;
             if !self.read_plan.is_empty() {
                 self.read_plan.remove(0)?;
             }
@@ -325,5 +346,147 @@ mod tests {
             2,
             "读请求 + 写值,写值失败后不应重试"
         );
+    }
+
+    struct CapabilityMock {
+        raw: Vec<u8>,
+        capability_requests: usize,
+    }
+
+    impl CapabilityMock {
+        fn new(raw: &str) -> Self {
+            Self {
+                raw: raw.as_bytes().to_vec(),
+                capability_requests: 0,
+            }
+        }
+    }
+
+    impl DdcTransport for CapabilityMock {
+        fn read_vcp(&mut self, address: Address) -> Result<VcpValue, DdcError> {
+            Err(DdcError::UnsupportedFeature { address })
+        }
+
+        fn write_vcp(&mut self, address: Address, _value: u16) -> Result<(), DdcError> {
+            Err(DdcError::UnsupportedFeature { address })
+        }
+
+        fn read_capabilities(
+            &mut self,
+            offset: u16,
+        ) -> Result<crate::CapabilityFragment, DdcError> {
+            self.capability_requests += 1;
+            let start = usize::from(offset);
+            let end = (start + 32).min(self.raw.len());
+            Ok(crate::CapabilityFragment {
+                offset,
+                data: self.raw[start..end].to_vec(),
+            })
+        }
+    }
+
+    #[test]
+    fn supports_action_recognizes_bare_valued_namespaced_and_missing_codes_and_reuses_cache() {
+        for raw in [
+            "(vcp(10 E2A036))",
+            "(vcp(E2A036(00 01)))",
+            "(vcp(E2(A0(36))))",
+            "(vcp(E2(A0 36)))",
+        ] {
+            let mut osd = Osd::new(CapabilityMock::new(raw));
+            assert_eq!(osd.supports_action(Action::PixelRefresh), Ok(true), "{raw}");
+            let first_count = osd.ddc.into_inner().capability_requests;
+            assert!(first_count >= 1);
+
+            let mut osd = Osd::new(CapabilityMock::new(raw));
+            assert_eq!(osd.supports_action(Action::PixelRefresh), Ok(true), "{raw}");
+            assert_eq!(osd.supports_action(Action::PixelRefresh), Ok(true), "{raw}");
+            assert_eq!(osd.into_inner().capability_requests, first_count);
+        }
+
+        let mut osd = Osd::new(CapabilityMock::new("(vcp(10 E2A020(00 02)))"));
+        assert_eq!(osd.supports_action(Action::PixelRefresh), Ok(false));
+        let count_after_first = osd.into_inner().capability_requests;
+        assert!(count_after_first >= 1);
+    }
+
+    #[test]
+    fn supports_action_propagates_unsupported_capabilities_without_retrying() {
+        let transport = MockTransport::reporting(100, 50).with_write_plan(vec![Err(
+            TransportError::UnsupportedFeature("capabilities require a raw I2C channel"),
+        )]);
+        let mut osd = Osd::new(transport);
+        assert_eq!(
+            osd.supports_action(Action::PixelRefresh),
+            Err(OsdError::Ddc(DdcError::UnsupportedCapabilities))
+        );
+        assert_eq!(osd.into_inner().writes.len(), 1);
+    }
+
+    #[test]
+    fn trigger_sends_single_write_frame_without_preread_or_readback() {
+        let mut osd = Osd::new(MockTransport::reporting(100, 50));
+        osd.trigger(Action::PixelRefresh).unwrap();
+        let transport = osd.into_inner();
+        assert_eq!(transport.writes.len(), 1, "只应发出单帧写报文");
+        assert_eq!(transport.reads, 0, "不应执行预读或回读");
+        assert_eq!(
+            &transport.writes[0][..8],
+            &[0x51, 0x86, 0x03, 0xE2, 0xA0, 0x36, 0x00, 0x01]
+        );
+        let expected_checksum = transport.writes[0][..8]
+            .iter()
+            .fold(0x6E_u8, |checksum, byte| checksum ^ byte);
+        assert_eq!(transport.writes[0].len(), 9);
+        assert_eq!(transport.writes[0][8], expected_checksum);
+    }
+
+    #[test]
+    fn trigger_dispatches_every_repeated_call() {
+        let mut osd = Osd::new(MockTransport::reporting(100, 50));
+        osd.trigger(Action::PixelRefresh).unwrap();
+        osd.trigger(Action::PixelRefresh).unwrap();
+        let transport = osd.into_inner();
+        assert_eq!(transport.writes.len(), 2, "重复调用每次都应真实下发");
+        assert_eq!(transport.reads, 0);
+        assert_eq!(transport.writes[0], transport.writes[1]);
+    }
+
+    #[test]
+    fn trigger_returns_write_uncertain_without_retrying_on_transport_io_failure() {
+        for failure in [
+            TransportError::Io {
+                operation: "write",
+                code: 5,
+            },
+            TransportError::UnexpectedEof("write"),
+        ] {
+            let transport = MockTransport::reporting(100, 50).with_write_plan(vec![Err(failure)]);
+            let mut osd = Osd::new(transport);
+            assert!(matches!(
+                osd.trigger(Action::PixelRefresh),
+                Err(OsdError::WriteUncertain(_))
+            ));
+            let transport = osd.into_inner();
+            assert_eq!(transport.writes.len(), 1, "传输失败不应重试");
+            assert_eq!(transport.reads, 0);
+        }
+    }
+
+    #[test]
+    fn trigger_does_not_retry_unsupported_channel() {
+        let transport = MockTransport::reporting(100, 50).with_write_plan(vec![Err(
+            TransportError::UnsupportedFeature("extended DDC addresses require a raw I2C channel"),
+        )]);
+        let mut osd = Osd::new(transport);
+        assert_eq!(
+            osd.trigger(Action::PixelRefresh),
+            Err(OsdError::Ddc(DdcError::UnsupportedFeature {
+                address: Address::e2a0(0x36),
+            }))
+        );
+        let transport = osd.into_inner();
+        assert_eq!(transport.writes.len(), 1);
+        assert_eq!(transport.reads, 0);
     }
 }

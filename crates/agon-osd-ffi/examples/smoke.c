@@ -34,9 +34,11 @@ int main(void)
 {
     size_t i;
     size_t count = agon_feature_count();
+    size_t action_count = agon_action_count();
     size_t hdr_index = count;
     size_t gamma_index = count;
     agon_feature_info_t feature = {0};
+    agon_action_info_t action = {0};
     agon_named_value_t named = {0};
     agon_named_value_list_t *named_values = NULL;
     agon_capability_list_t *capabilities = NULL;
@@ -53,7 +55,9 @@ int main(void)
 
     CHECK(agon_abi_version() == AGON_ABI_VERSION);
     CHECK(count == 55);
-    printf("ABI %u, %zu features\n", (unsigned)agon_abi_version(), count);
+    CHECK(action_count == 1);
+    printf("ABI %u, %zu features, %zu actions\n",
+           (unsigned)agon_abi_version(), count, action_count);
     for (i = 0; i < count; ++i) {
         CHECK(agon_feature_get(i, &feature) == AGON_OK);
         CHECK(feature.name != NULL && feature.name[0] != '\0');
@@ -107,6 +111,13 @@ int main(void)
     CHECK(agon_feature_get(count, &feature) == AGON_INVALID_ARGUMENT);
     CHECK(feature.name == NULL && feature.address == NULL);
     CHECK(agon_feature_get(0, NULL) == AGON_INVALID_ARGUMENT);
+    CHECK(agon_action_get(0, &action) == AGON_OK);
+    CHECK(strcmp(action.name, "pixel-refresh") == 0);
+    CHECK(strcmp(action.address, "e2:a0:36") == 0);
+    CHECK(action.value == 1);
+    CHECK(agon_action_get(action_count, &action) == AGON_INVALID_ARGUMENT);
+    CHECK(action.name == NULL && action.address == NULL && action.value == 0);
+    CHECK(agon_action_get(0, NULL) == AGON_INVALID_ARGUMENT);
     CHECK(agon_display_list_count(NULL) == 0);
     display.id = "old id";
     display.name = "old name";
@@ -156,6 +167,16 @@ int main(void)
     agon_error_destroy(error);
     error = NULL;
 
+    supported = 99;
+    CHECK(agon_action_supported(NULL, "display", "pixel-refresh", &supported, &error) == AGON_INVALID_ARGUMENT);
+    CHECK(supported == 0 && error != NULL);
+    agon_error_destroy(error);
+    error = NULL;
+    CHECK(agon_action_trigger(NULL, "display", "pixel-refresh", &error) == AGON_INVALID_ARGUMENT);
+    CHECK(error != NULL);
+    agon_error_destroy(error);
+    error = NULL;
+
     CHECK(agon_read(NULL, NULL, NULL, NULL, NULL) == AGON_INVALID_ARGUMENT);
     CHECK(strcmp(agon_error_message(NULL), "") == 0);
     agon_session_destroy(NULL);
@@ -169,6 +190,15 @@ int main(void)
     error = NULL;
     CHECK(agon_feature_capabilities(session, "missing", "color-gamut", &capabilities, &error) == AGON_DISPLAY_NOT_FOUND);
     CHECK(capabilities == NULL && error != NULL);
+    agon_error_destroy(error);
+    error = NULL;
+    supported = 99;
+    CHECK(agon_action_supported(session, "missing", "pixel-refresh", &supported, &error) == AGON_DISPLAY_NOT_FOUND);
+    CHECK(supported == 0 && error != NULL);
+    agon_error_destroy(error);
+    error = NULL;
+    CHECK(agon_action_trigger(session, "missing", "pixel-refresh", &error) == AGON_DISPLAY_NOT_FOUND);
+    CHECK(error != NULL);
     agon_error_destroy(error);
     agon_session_destroy(session);
     puts("Hardware-free C ABI smoke test passed.");

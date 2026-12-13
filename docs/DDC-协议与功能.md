@@ -69,7 +69,7 @@
 
 `DeviceCapabilities` 只解析 `vcp(...)` 中的地址和显式值列表。标准码使用两位十六进制文本；扩展码兼容 `E2A020(...)`、`F8E151(...)` 扁平形式以及命名空间括号形式。解析过程忽略 `max val` 字段。
 
-`listed_values(address)` 直接返回设备上报的 `u8` 切片，完整保留原始顺序和重复项，返回内容独立于本地枚举和 `maximum`。`Feature::support_path()` 按功能码返回 `SupportPath::CapabilityList`、`SupportPath::Maximum` 或 `None`，分类规则集中由核心维护。`capabilities` 命令输出为 `current=N max=N support=capability-list|maximum|not-applicable capabilities=[...]`。空列表仅表示该地址缺少显式值列表，功能支持策略仍由 `Feature::support_path()` 决定。
+`listed_values(address)` 直接返回设备上报的 `u8` 切片，完整保留原始顺序和重复项，返回内容独立于本地枚举和 `maximum`；`contains(address)` 直接判断该地址是否出现在能力串中，用以区分「裸码存在（`Some(&[])`）」与「能力串未包含该地址（`None`）」。`Feature::support_path()` 按功能码返回 `SupportPath::CapabilityList`、`SupportPath::Maximum` 或 `None`，分类规则集中由核心维护。`capabilities` 命令输出为 `current=N max=N support=capability-list|maximum|not-applicable capabilities=[...]`，并在能力串可用时附带输出一次性动作的支持状态。空列表仅表示该地址缺少显式值列表，功能支持策略仍由 `Feature::support_path()` 决定。
 
 ## 5. 时序与重试
 
@@ -202,3 +202,19 @@ HDR 和 LightFXMode 的多套名称表、选择条件及候选值，以及 `eco-
 | `16` | `cs=0`、`audio1=1`、`audio2=2`、`static=3`、`dark-point-sweep=4`、`gradient-shift=5`、`spread-fill=6`、`drip-fill=7`、`spreading-drip-fill=8`、`breathing=9`、`light-point-sweep=10`、`zoom=11`、`rainbow=12`、`wave=13`、`flashing=14`、`demo=15` |
 
 其他 `maximum` 仅接受直接数值输入，其 LightFXMode 名称表仍待确认。`maximum=16` 的变体来自 G-Menu 分派规则，其实机可达性仍待验证。
+
+## 9. 一次性动作（Action）
+
+与可读写的 `Feature` 不同，一次性动作（`Action`）用于触发单次命令（如面板维护），不参与预读、`probe` 和写后回读，也不会产出 `VcpValue`。
+
+| 动作名称 | 地址 | 写入值 | 支持判据 |
+|---|---|---:|---|
+| `pixel-refresh` | `E2:A0:36` | `1` | 能力串包含地址 `E2:A0:36`（裸码 `E2A036`、命名空间形式或带值列表 `E2A036(00 01)` 均视为支持） |
+
+动作支持度通过 `DeviceCapabilities::contains(address)` 判定，`Osd::supports_action` 复用连接级能力串缓存，不触发重复的能力串读取；若当前通道不支持能力串，则返回 `UnsupportedCapabilities`。
+
+触发动作时，`Osd::trigger` 直接下发单帧写报文（对 `pixel-refresh` 为向 `E2:A0:36` 写入 `1`）：
+
+- 不执行预读，也不执行回读；
+- 重复调用每次都真实下发；
+- 不自动重试，传输 I/O 异常与 `set` 一致返回 `WriteUncertain`。
