@@ -75,7 +75,6 @@ pub(crate) fn enumerate() -> Result<Vec<Dxva2Display>, WindowsError> {
                 info,
                 edid,
                 monitor,
-                pending_read: None,
             });
         }
     }

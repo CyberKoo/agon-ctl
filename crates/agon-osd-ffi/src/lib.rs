@@ -350,8 +350,10 @@ pub unsafe extern "C" fn agon_probe(
     // SAFETY: caller supplies live inputs and disjoint writable outputs.
     unsafe {
         call(out_error, || {
-            initialize(out_supported)?;
-            initialize(out_value)?;
+            let supported_init = initialize(out_supported);
+            let value_init = initialize(out_value);
+            supported_init?;
+            value_init?;
             let (session, id, feature) = request_inputs(session, display_id, feature_name)?;
             if let Some(value) = session.probe(id, feature)? {
                 out_value.write(value.into());

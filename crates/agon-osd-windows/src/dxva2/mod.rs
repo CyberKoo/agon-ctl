@@ -14,7 +14,6 @@ pub(crate) struct Dxva2Display {
     info: DisplayInfo,
     edid: Option<[u8; 128]>,
     monitor: PHYSICAL_MONITOR,
-    pending_read: Option<u8>,
 }
 
 impl Dxva2Display {
@@ -41,7 +40,6 @@ impl Dxva2Display {
 
         std::mem::swap(&mut self.monitor, &mut replacement.monitor);
         // The replacement now owns the old handle and destroys it on drop.
-        self.pending_read = None;
         Ok(())
     }
 }

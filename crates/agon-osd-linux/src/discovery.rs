@@ -96,6 +96,10 @@ fn enumerate_with<T>(
         }
     }
 
+    if probed.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let mut namer = DisplayNamer::load(drm_path, diagnostic);
     Ok(probed
         .into_iter()

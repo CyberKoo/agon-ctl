@@ -1,4 +1,6 @@
-use crate::{Address, CapabilityFragment, DdcError, DdcRequest, DdcTransport, VcpValue};
+use crate::{
+    Address, CapabilityFragment, DdcError, DdcRequest, DdcTransport, TransportError, VcpValue,
+};
 use std::thread;
 use std::time::Duration;
 
@@ -56,7 +58,9 @@ impl<T: DdcTransport> DdcClient<T> {
                         DdcRequest::Capabilities => self.transport.recover_capabilities(&error),
                     };
                     if attempt == MAX_ATTEMPTS || !recover {
-                        thread::sleep(COMMAND_GAP);
+                        if performed_bus_io(&error) {
+                            thread::sleep(COMMAND_GAP);
+                        }
                         return Err(error);
                     }
                     attempt += 1;
@@ -70,7 +74,20 @@ impl<T: DdcTransport> DdcClient<T> {
         // An I/O error does not prove that the display missed the command.
         // Retrying here could repeat an input switch or a panel maintenance action.
         let result = self.transport.write_vcp(address, value);
-        thread::sleep(WRITE_DELAY);
+        if result.as_ref().err().is_none_or(performed_bus_io) {
+            thread::sleep(WRITE_DELAY);
+        }
         result
     }
+}
+
+fn performed_bus_io(error: &DdcError) -> bool {
+    !matches!(
+        error,
+        DdcError::UnsupportedFeature { .. }
+            | DdcError::UnsupportedCapabilities
+            | DdcError::Transport(
+                TransportError::UnsupportedFeature(_) | TransportError::InvalidRequest(_)
+            )
+    )
 }

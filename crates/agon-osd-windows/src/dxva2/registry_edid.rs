@@ -5,7 +5,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiGetDeviceInterfaceDetailW, SetupDiOpenDevRegKey,
     SetupDiOpenDeviceInterfaceW,
 };
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Registry::{
     HKEY, KEY_READ, REG_BINARY, RegCloseKey, RegQueryValueExW,
 };
@@ -31,7 +31,7 @@ impl Drop for RegistryKey {
 pub(super) fn read_edid_from_registry(device_path: &str) -> Option<[u8; 128]> {
     // SAFETY: null class and parent create an empty, unfiltered local info set.
     let raw_set = unsafe { SetupDiCreateDeviceInfoList(std::ptr::null(), std::ptr::null_mut()) };
-    if raw_set == -1 {
+    if raw_set == INVALID_HANDLE_VALUE as isize {
         return None;
     }
     let set = DeviceInfoSet(raw_set);
@@ -95,7 +95,7 @@ pub(super) fn read_edid_from_registry(device_path: &str) -> Option<[u8; 128]> {
     // SAFETY: device was resolved by SetupAPI from the selected interface in this set.
     let raw_key =
         unsafe { SetupDiOpenDevRegKey(set.0, &device, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ) };
-    if raw_key as isize == -1 || raw_key.is_null() {
+    if raw_key == INVALID_HANDLE_VALUE || raw_key.is_null() {
         return None;
     }
     let key = RegistryKey(raw_key);

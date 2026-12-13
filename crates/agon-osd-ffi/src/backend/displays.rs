@@ -2,40 +2,39 @@ use crate::error::ApiError;
 use agon_osd::{DdcTransport, DisplayInfo, Osd};
 
 pub(crate) struct Displays<T> {
-    infos: Vec<DisplayInfo>,
-    connections: Vec<Osd<T>>,
+    entries: Vec<(DisplayInfo, Osd<T>)>,
 }
 
 impl<T: DdcTransport> Displays<T> {
     pub(crate) fn new() -> Self {
         Self {
-            infos: Vec::new(),
-            connections: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
     pub(crate) fn replace(&mut self, displays: Vec<(DisplayInfo, T)>) {
-        let (infos, connections) = displays
+        self.entries = displays
             .into_iter()
             .map(|(info, display)| (info, Osd::new(display)))
-            .unzip();
-        self.infos = infos;
-        self.connections = connections;
+            .collect();
     }
 
-    pub(crate) fn infos(&self) -> &[DisplayInfo] {
-        &self.infos
+    pub(crate) fn infos(&self) -> Vec<DisplayInfo> {
+        self.entries.iter().map(|(info, _)| info.clone()).collect()
     }
 
     pub(crate) fn display(&mut self, id: &str) -> Result<&mut Osd<T>, ApiError> {
-        let index = exact_index(&self.infos, id)?;
-        Ok(&mut self.connections[index])
+        let index = exact_index(self.entries.iter().map(|(info, _)| info), id)?;
+        Ok(&mut self.entries[index].1)
     }
 }
 
-fn exact_index(infos: &[DisplayInfo], id: &str) -> Result<usize, ApiError> {
+fn exact_index<'a>(
+    infos: impl IntoIterator<Item = &'a DisplayInfo>,
+    id: &str,
+) -> Result<usize, ApiError> {
     let mut matches = infos
-        .iter()
+        .into_iter()
         .enumerate()
         .filter(|(_, info)| crate::escape_nul(info.id()) == id);
     let index = matches.next().map(|(index, _)| index).ok_or_else(|| {

@@ -1,4 +1,4 @@
-use super::{DiscoveredDisplay, RawDisplay};
+use super::{DiscoveredDisplay, MAX_SDK_HANDLES, RawDisplay, check_status};
 use crate::{Library, WindowsError};
 use agon_osd::{DisplayInfo, PacketTransport, TransportError, parse_edid};
 use agon_osd_windows_sys::nvapi::*;
@@ -6,10 +6,15 @@ use std::rc::Rc;
 use std::sync::Mutex;
 
 const PROVIDER: &str = "NVIDIA NvAPI";
+#[cfg(target_pointer_width = "64")]
+const LIBRARY_NAMES: &[&str] = &["nvapi64.dll"];
+#[cfg(target_pointer_width = "32")]
+const LIBRARY_NAMES: &[&str] = &["nvapi.dll"];
+
 static NVAPI_LIFECYCLE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) struct NvProvider {
-    _library: Rc<Library>,
+    _library: Library,
     unload: NvUnload,
     enum_gpus: NvEnumPhysicalGpus,
     connected_displays: NvGpuGetConnectedDisplayIds,
@@ -21,7 +26,7 @@ pub(crate) struct NvProvider {
 
 impl NvProvider {
     pub(crate) fn new() -> Result<Rc<Self>, WindowsError> {
-        let library = Rc::new(Library::load(PROVIDER, &["nvapi64.dll", "nvapi.dll"])?);
+        let library = Library::load(PROVIDER, LIBRARY_NAMES)?;
         // SAFETY: `nvapi_QueryInterface` and all resolved interface IDs match the documented
         // NvAPI C ABI, and `library` remains loaded inside `NvProvider` until after `Drop`.
         let (
@@ -86,8 +91,12 @@ impl NvProvider {
         // SAFETY: the GPU array has NVAPI_MAX_PHYSICAL_GPUS writable entries.
         let status = unsafe { (self.enum_gpus)(gpus.as_mut_ptr(), &mut count) };
         check(status, "NvAPI_EnumPhysicalGPUs")?;
+        let gpu_count = (count as usize).min(NVAPI_MAX_PHYSICAL_GPUS);
         let mut displays = Vec::new();
-        for (gpu_index, gpu) in gpus.into_iter().take(count as usize).enumerate() {
+        for (gpu_index, gpu) in gpus.into_iter().take(gpu_count).enumerate() {
+            if gpu.is_null() {
+                continue;
+            }
             let mut display_count = 0;
             // SAFETY: a null list queries the number of connected display IDs.
             let status = unsafe {
@@ -95,6 +104,12 @@ impl NvProvider {
             };
             if let Err(error) = check(status, "NvAPI_GPU_GetConnectedDisplayIds(count)") {
                 diagnostic(format!("{PROVIDER} GPU {gpu_index}: {error}"));
+                continue;
+            }
+            if (display_count as usize) > MAX_SDK_HANDLES {
+                diagnostic(format!(
+                    "{PROVIDER} GPU {gpu_index}: excessive connected display count {display_count}"
+                ));
                 continue;
             }
             let mut ids = vec![
@@ -196,8 +211,15 @@ pub(crate) struct NvDisplay {
 }
 
 impl NvDisplay {
-    fn request(&mut self, address: u8, data: *mut u8, length: usize) -> NvI2cInfoV3 {
-        NvI2cInfoV3 {
+    fn request(
+        &self,
+        address: u8,
+        data: *mut u8,
+        length: usize,
+    ) -> Result<NvI2cInfoV3, TransportError> {
+        let data_size = u32::try_from(length)
+            .map_err(|_| TransportError::InvalidRequest("NvAPI DDC packet is too large"))?;
+        Ok(NvI2cInfoV3 {
             version: (0x30000 + std::mem::size_of::<NvI2cInfoV3>()) as u32,
             display_mask: self.output_id,
             is_ddc_port: 1,
@@ -205,18 +227,18 @@ impl NvDisplay {
             i2c_reg_address: std::ptr::null_mut(),
             reg_addr_size: 0,
             data,
-            data_size: length as u32,
+            data_size,
             i2c_speed: NVAPI_I2C_SPEED_DEPRECATED,
             i2c_speed_khz: 0,
             port_id: 0,
             is_port_id_set: 0,
-        }
+        })
     }
 }
 
 impl PacketTransport for NvDisplay {
     fn write_packet(&mut self, packet: &[u8]) -> Result<(), TransportError> {
-        let mut request = self.request(0x6E, packet.as_ptr() as *mut u8, packet.len());
+        let mut request = self.request(0x6E, packet.as_ptr() as *mut u8, packet.len())?;
         // SAFETY: the request follows NV_I2C_INFO_V3 and the packet remains alive for the call.
         let status = unsafe { (self.provider.i2c_write)(self.gpu, &mut request) };
         if status == NVAPI_OK {
@@ -230,7 +252,7 @@ impl PacketTransport for NvDisplay {
     }
 
     fn read_packet(&mut self, response: &mut [u8]) -> Result<(), TransportError> {
-        let mut request = self.request(0x6F, response.as_mut_ptr(), response.len());
+        let mut request = self.request(0x6F, response.as_mut_ptr(), response.len())?;
         // SAFETY: the request follows NV_I2C_INFO_V3 and the output buffer has the requested capacity.
         let status = unsafe { (self.provider.i2c_read)(self.gpu, &mut request) };
         if status != NVAPI_OK {
@@ -275,15 +297,7 @@ unsafe fn interface<T: Copy>(
 }
 
 fn check(status: NvStatus, operation: &'static str) -> Result<(), WindowsError> {
-    if status == NVAPI_OK {
-        Ok(())
-    } else {
-        Err(WindowsError::Call {
-            provider: PROVIDER,
-            operation,
-            code: status,
-        })
-    }
+    check_status(PROVIDER, status, NVAPI_OK, operation)
 }
 
 #[cfg(all(test, target_os = "windows"))]

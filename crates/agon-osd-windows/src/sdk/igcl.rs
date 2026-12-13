@@ -1,13 +1,18 @@
-use super::{DiscoveredDisplay, RawDisplay};
+use super::{DiscoveredDisplay, MAX_SDK_HANDLES, RawDisplay, check_status};
 use crate::{Library, WindowsError};
 use agon_osd::{DisplayInfo, PacketTransport, TransportError, parse_edid};
 use agon_osd_windows_sys::igcl::*;
 use std::rc::Rc;
 
 const PROVIDER: &str = "Intel IGCL";
+#[cfg(target_pointer_width = "64")]
+const LIBRARY_NAMES: &[&str] = &["ControlLib.dll"];
+#[cfg(target_pointer_width = "32")]
+const LIBRARY_NAMES: &[&str] = &["ControlLib32.dll"];
+const DDC_CI_DATA_ADDRESS: u8 = 0x51;
 
 pub(crate) struct IgclProvider {
-    _library: Rc<Library>,
+    _library: Library,
     api: CtlApiHandle,
     close: CtlClose,
     enumerate_devices: CtlEnumerateDevices,
@@ -18,10 +23,7 @@ pub(crate) struct IgclProvider {
 
 impl IgclProvider {
     pub(crate) fn new() -> Result<Rc<Self>, WindowsError> {
-        let library = Rc::new(Library::load(
-            PROVIDER,
-            &["ControlLib.dll", "ControlLib32.dll"],
-        )?);
+        let library = Library::load(PROVIDER, LIBRARY_NAMES)?;
         // SAFETY: each symbol type matches the documented IGCL C ABI, and `library` stays alive
         // inside `IgclProvider` for as long as these function pointers can be invoked.
         let (init, close, enumerate_devices, enumerate_outputs, i2c_access, panel_access): (
@@ -52,13 +54,7 @@ impl IgclProvider {
         let mut api = std::ptr::null_mut();
         // SAFETY: all function pointers were resolved from the loaded IGCL and the arguments are valid.
         let status = unsafe { init(&mut args, &mut api) };
-        if status != 0 {
-            return Err(WindowsError::Call {
-                provider: PROVIDER,
-                operation: "ctlInit",
-                code: status,
-            });
-        }
+        check(status, "ctlInit")?;
         if api.is_null() {
             return Err(WindowsError::InvalidData("IGCL returned a null API handle"));
         }
@@ -82,6 +78,11 @@ impl IgclProvider {
         let status =
             unsafe { (self.enumerate_devices)(self.api, &mut count, std::ptr::null_mut()) };
         check(status, "ctlEnumerateDevices(count)")?;
+        if (count as usize) > MAX_SDK_HANDLES {
+            return Err(WindowsError::InvalidData(
+                "IGCL reported an excessive adapter count",
+            ));
+        }
         let mut devices = vec![std::ptr::null_mut(); count as usize];
         if count > 0 {
             // SAFETY: `devices` has capacity for `count` handles and the count remains writable.
@@ -93,6 +94,9 @@ impl IgclProvider {
 
         let mut displays = Vec::new();
         for (device_index, device) in devices.into_iter().enumerate() {
+            if device.is_null() {
+                continue;
+            }
             let mut output_count = 0;
             // SAFETY: the adapter handle comes from IGCL and the count pointer is writable.
             let status = unsafe {
@@ -100,6 +104,12 @@ impl IgclProvider {
             };
             if let Err(error) = check(status, "ctlEnumerateDisplayOutputs(count)") {
                 diagnostic(format!("{PROVIDER} adapter {device_index}: {error}"));
+                continue;
+            }
+            if (output_count as usize) > MAX_SDK_HANDLES {
+                diagnostic(format!(
+                    "{PROVIDER} adapter {device_index}: excessive output count {output_count}"
+                ));
                 continue;
             }
             let mut outputs = vec![std::ptr::null_mut(); output_count as usize];
@@ -115,6 +125,9 @@ impl IgclProvider {
             }
             outputs.truncate(output_count as usize);
             for (output_index, output) in outputs.into_iter().enumerate() {
+                if output.is_null() {
+                    continue;
+                }
                 let edid = match self.read_edid(output, diagnostic) {
                     Ok(Some(edid)) => edid,
                     Ok(None) => {
@@ -243,9 +256,12 @@ pub(crate) struct IgclDisplay {
 
 impl PacketTransport for IgclDisplay {
     fn write_packet(&mut self, packet: &[u8]) -> Result<(), TransportError> {
-        if packet.len() < 2 || packet.len() - 1 > CTL_I2C_MAX_DATA_SIZE {
+        if packet.len() < 2
+            || packet[0] != DDC_CI_DATA_ADDRESS
+            || packet.len() - 1 > CTL_I2C_MAX_DATA_SIZE
+        {
             return Err(TransportError::InvalidRequest(
-                "invalid IGCL DDC packet length",
+                "invalid IGCL DDC packet passed to transport",
             ));
         }
         let mut request = CtlI2cAccessArgs {
@@ -301,15 +317,7 @@ impl PacketTransport for IgclDisplay {
 }
 
 fn check(status: CtlResult, operation: &'static str) -> Result<(), WindowsError> {
-    if status == 0 {
-        Ok(())
-    } else {
-        Err(WindowsError::Call {
-            provider: PROVIDER,
-            operation,
-            code: status,
-        })
-    }
+    check_status(PROVIDER, status, 0, operation)
 }
 
 #[cfg(all(test, target_os = "windows"))]

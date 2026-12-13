@@ -4,7 +4,7 @@ mod values;
 
 use crate::Address;
 use std::fmt;
-use value::normalize;
+use value::matches_normalized;
 use values::*;
 
 pub use support::SupportPath;
@@ -132,11 +132,10 @@ impl Feature {
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
-        let name = normalize(name);
         Self::ALL
             .iter()
             .copied()
-            .find(|feature| feature.definition().name == name)
+            .find(|feature| matches_normalized(name, feature.definition().name))
     }
 
     pub const fn definition(self) -> FeatureDefinition {

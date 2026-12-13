@@ -71,10 +71,8 @@ pub unsafe extern "C" fn agon_capability_list_get(
 /// `list` must be NULL or a uniquely owned snapshot returned by this library.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn agon_capability_list_destroy(list: *mut AgonCapabilityList) {
-    // SAFETY: caller transfers the snapshot allocation back exactly once.
-    unsafe {
-        if let Some(list) = list.as_mut() {
-            drop(Box::from_raw(list));
-        }
+    if !list.is_null() {
+        // SAFETY: caller transfers the snapshot allocation back exactly once.
+        unsafe { drop(Box::from_raw(list)) };
     }
 }

@@ -33,8 +33,7 @@ impl Drop for OwnedCf {
 }
 
 pub(crate) struct CfString {
-    _owned: OwnedCf,
-    raw: CfRef,
+    owned: OwnedCf,
 }
 
 impl CfString {
@@ -48,20 +47,21 @@ impl CfString {
         };
         // SAFETY: a successful CFStringCreateWithCString result follows the create rule.
         let owned = unsafe { OwnedCf::from_created(raw)? };
-        Some(Self { _owned: owned, raw })
+        Some(Self { owned })
     }
 
     pub(crate) fn raw(&self) -> CfRef {
-        self.raw
+        self.owned.as_ref()
     }
 }
 
 pub(crate) struct CfDictionary {
-    _owned: OwnedCf,
-    raw: CfRef,
+    owned: OwnedCf,
 }
 
 impl CfDictionary {
+    /// # Safety
+    /// `raw` must be null or an owned CoreFoundation object under the create rule.
     pub(crate) unsafe fn from_created(raw: CfRef) -> Option<Self> {
         // SAFETY: the caller guarantees that `raw` is an owned CF object or null.
         let owned = unsafe { OwnedCf::from_created(raw)? };
@@ -69,17 +69,20 @@ impl CfDictionary {
         if unsafe { CFGetTypeID(raw) } != unsafe { CFDictionaryGetTypeID() } {
             return None;
         }
-        Some(Self { _owned: owned, raw })
+        Some(Self { owned })
     }
 
     pub(crate) fn string(&self, key: &str) -> Option<String> {
-        string_from_dictionary(self.raw, key)
+        // SAFETY: `self.owned` holds a live, verified CFDictionary.
+        unsafe { string_from_dictionary(self.owned.as_ref(), key) }
     }
 
     pub(crate) fn nested_string_or_any(&self, key: &str, preferred_key: &str) -> Option<String> {
-        let dictionary = typed_value(self.raw, key, unsafe { CFDictionaryGetTypeID() })?;
-        if let Some(value) =
-            string_from_dictionary(dictionary, preferred_key).filter(|value| !value.is_empty())
+        // SAFETY: `self.owned` holds a live, verified CFDictionary.
+        let dictionary = unsafe { typed_value(self.owned.as_ref(), key, CFDictionaryGetTypeID())? };
+        // SAFETY: `dictionary` was dynamically verified as a CFDictionary retained by `self`.
+        if let Some(value) = unsafe { string_from_dictionary(dictionary, preferred_key) }
+            .filter(|value| !value.is_empty())
         {
             return Some(value);
         }
@@ -101,9 +104,11 @@ impl CfDictionary {
                 if v.is_null() || unsafe { CFGetTypeID(v) } != string_type {
                     return None;
                 }
-                let text = string_value(v).filter(|text| !text.is_empty())?;
+                // SAFETY: `v` is non-null, retained by `dictionary`, and verified as CFString.
+                let text = unsafe { string_value(v) }.filter(|text| !text.is_empty())?;
                 let key_text = (!k.is_null() && unsafe { CFGetTypeID(k) } == string_type)
-                    .then(|| string_value(k))
+                    // SAFETY: `k` is non-null, retained by `dictionary`, and verified as CFString.
+                    .then(|| unsafe { string_value(k) })
                     .flatten();
                 Some((key_text, text))
             })
@@ -113,16 +118,21 @@ impl CfDictionary {
     }
 }
 
-fn string_from_dictionary(dictionary: CfRef, key: &str) -> Option<String> {
-    // SAFETY: CFStringGetTypeID takes no arguments and has no memory safety preconditions.
-    let value = typed_value(dictionary, key, unsafe { CFStringGetTypeID() })?;
-    string_value(value)
+/// # Safety
+/// `dictionary` must be a live, non-null `CFDictionaryRef`.
+unsafe fn string_from_dictionary(dictionary: CfRef, key: &str) -> Option<String> {
+    // SAFETY: caller guarantees `dictionary` is a live CFDictionaryRef.
+    let value = unsafe { typed_value(dictionary, key, CFStringGetTypeID())? };
+    // SAFETY: `value` was verified as a live CFStringRef retained by `dictionary`.
+    unsafe { string_value(value) }
 }
 
-fn typed_value(dictionary: CfRef, key: &str, expected_type: usize) -> Option<CfRef> {
+/// # Safety
+/// `dictionary` must be a live, non-null `CFDictionaryRef`.
+unsafe fn typed_value(dictionary: CfRef, key: &str, expected_type: usize) -> Option<CfRef> {
     let key = CfString::new(key)?;
     // SAFETY: both references are valid CoreFoundation objects for this call.
-    let value = unsafe { CFDictionaryGetValue(dictionary, key.raw) };
+    let value = unsafe { CFDictionaryGetValue(dictionary, key.raw()) };
     if value.is_null() {
         return None;
     }
@@ -130,8 +140,10 @@ fn typed_value(dictionary: CfRef, key: &str, expected_type: usize) -> Option<CfR
     (unsafe { CFGetTypeID(value) } == expected_type).then_some(value)
 }
 
-fn string_value(value: CfRef) -> Option<String> {
-    // SAFETY: `value` has been dynamically verified as a CFString.
+/// # Safety
+/// `value` must be a live, non-null `CFStringRef`.
+unsafe fn string_value(value: CfRef) -> Option<String> {
+    // SAFETY: caller guarantees `value` is a live CFStringRef.
     let length = unsafe { CFStringGetLength(value) };
     // SAFETY: `value` remains alive while its maximum UTF-8 buffer size is calculated.
     let capacity = unsafe { CFStringGetMaximumSizeForEncoding(length, CF_STRING_ENCODING_UTF8) };
@@ -158,6 +170,8 @@ fn string_value(value: CfRef) -> Option<String> {
     )
 }
 
+/// # Safety
+/// `value` must be null or an owned CoreFoundation object under the create rule.
 pub(crate) unsafe fn string_from_created(value: CfRef) -> Option<String> {
     // SAFETY: the caller guarantees that `value` is an owned CFTypeRef or null.
     let owned = unsafe { OwnedCf::from_created(value)? };
@@ -165,7 +179,8 @@ pub(crate) unsafe fn string_from_created(value: CfRef) -> Option<String> {
     if unsafe { CFGetTypeID(value) } != unsafe { CFStringGetTypeID() } {
         return None;
     }
-    string_value(owned.as_ref())
+    // SAFETY: `owned` holds a live, verified CFStringRef.
+    unsafe { string_value(owned.as_ref()) }
 }
 
 #[cfg(test)]
@@ -193,7 +208,11 @@ mod tests {
         // SAFETY: ownership of the newly created CFString is transferred to the wrapper.
         let owned = unsafe { OwnedCf::from_created(raw) }.unwrap();
         assert_eq!(owned.as_ref(), raw);
-        assert_eq!(string_value(owned.as_ref()).as_deref(), Some("AGON 显示器"));
+        // SAFETY: `owned` holds a live CFStringRef created above.
+        assert_eq!(
+            unsafe { string_value(owned.as_ref()) }.as_deref(),
+            Some("AGON 显示器")
+        );
         drop(owned);
     }
 
@@ -244,7 +263,7 @@ mod tests {
 
         let outer_key = CfString::new("DisplayProductName").unwrap();
         let outer_keys = [outer_key.raw()];
-        let outer_vals = [inner.raw];
+        let outer_vals = [inner.owned.as_ref()];
         // SAFETY: valid CFString key and CFDictionary value arrays.
         let outer_raw = unsafe {
             CFDictionaryCreate(

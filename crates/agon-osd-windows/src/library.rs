@@ -12,11 +12,19 @@ pub(crate) struct Library {
 
 impl Library {
     pub(crate) fn load(provider: &'static str, names: &[&str]) -> Result<Self, WindowsError> {
+        if names.is_empty() {
+            return Err(WindowsError::InvalidData("no SDK library name provided"));
+        }
         let mut last_error = None;
         for name in names {
             let mut wide = [0_u16; 260];
             let mut length = 0;
             for (index, unit) in name.encode_utf16().enumerate() {
+                if unit == 0 {
+                    return Err(WindowsError::InvalidData(
+                        "SDK library name contains a NUL character",
+                    ));
+                }
                 if index + 1 >= wide.len() {
                     return Err(WindowsError::InvalidData("SDK library name is too long"));
                 }

@@ -1,4 +1,4 @@
-use super::cf::{CfString, string_from_created};
+use super::cf::{CfString, OwnedCf, string_from_created};
 use agon_osd_macos_sys::io_kit as bindings;
 use std::ffi::{CStr, c_char};
 
@@ -30,24 +30,13 @@ impl IoObject {
     }
 
     pub(crate) fn path(&self) -> Option<String> {
-        let mut buffer = [0 as c_char; 1024];
-        // SAFETY: the plane is statically NUL-terminated and the output buffer is writable.
-        let status = unsafe {
-            bindings::IORegistryEntryGetPath(
-                self.raw,
-                IO_SERVICE_PLANE.as_ptr().cast(),
-                buffer.as_mut_ptr(),
-            )
+        // SAFETY: `self` owns a valid IORegistry entry and `IO_SERVICE_PLANE` is NUL-terminated.
+        // `IORegistryEntryCopyPath` follows the create rule and avoids `io_string_t`'s 512-byte cap.
+        let path = unsafe {
+            bindings::IORegistryEntryCopyPath(self.raw, IO_SERVICE_PLANE.as_ptr().cast())
         };
-        if status != 0 {
-            return None;
-        }
-        // SAFETY: a successful call writes a NUL-terminated io_string_t.
-        Some(
-            unsafe { CStr::from_ptr(buffer.as_ptr()) }
-                .to_string_lossy()
-                .into_owned(),
-        )
+        // SAFETY: `path` is null or an owned CFStringRef from `IORegistryEntryCopyPath`.
+        unsafe { string_from_created(path) }
     }
 
     pub(crate) fn property_string(&self, key: &str) -> Option<String> {
@@ -108,8 +97,75 @@ impl Drop for IoObject {
     }
 }
 
+pub(crate) struct AvService {
+    owned: OwnedCf,
+}
+
+impl AvService {
+    pub(crate) fn new(service: &IoObject) -> Option<Self> {
+        // SAFETY: the IOService is alive and the result follows the create rule.
+        let raw =
+            unsafe { bindings::IOAVServiceCreateWithService(std::ptr::null(), service.raw()) };
+        // SAFETY: `raw` is the owned result of IOAVServiceCreateWithService.
+        let owned = unsafe { OwnedCf::from_created(raw)? };
+        Some(Self { owned })
+    }
+
+    pub(crate) fn write_i2c(
+        &mut self,
+        chip_address: u32,
+        data_address: u32,
+        data: &[u8],
+    ) -> Result<(), i32> {
+        let length = u32::try_from(data.len()).map_err(|_| -1)?;
+        // SAFETY: the service is alive and `data` exposes `length` readable bytes.
+        let status = unsafe {
+            bindings::IOAVServiceWriteI2C(
+                self.owned.as_ref(),
+                chip_address,
+                data_address,
+                data.as_ptr().cast(),
+                length,
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+
+    pub(crate) fn read_i2c(
+        &mut self,
+        chip_address: u32,
+        offset: u32,
+        output: &mut [u8],
+    ) -> Result<(), i32> {
+        let length = u32::try_from(output.len()).map_err(|_| -1)?;
+        // SAFETY: the service is alive and `output` exposes `length` writable bytes.
+        let status = unsafe {
+            bindings::IOAVServiceReadI2C(
+                self.owned.as_ref(),
+                chip_address,
+                offset,
+                output.as_mut_ptr().cast(),
+                length,
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(status) }
+    }
+}
+
 pub(crate) struct IoIterator {
     object: IoObject,
+}
+
+impl IoIterator {
+    pub(crate) fn is_valid(&self) -> bool {
+        // SAFETY: the iterator remains owned and valid until it is dropped.
+        unsafe { bindings::IOIteratorIsValid(self.object.raw) != 0 }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        // SAFETY: the iterator remains owned and valid until it is dropped.
+        unsafe { bindings::IOIteratorReset(self.object.raw) };
+    }
 }
 
 impl Iterator for IoIterator {

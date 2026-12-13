@@ -27,7 +27,7 @@ Windows 实现范围限于 dxva2 和三家厂商 SDK，MDDCDRV、PCI 寄存器�
 | `identity.rs` | 判断跨提供方记录是否属于同一显示器 |
 | `dxva2/mod.rs` | 物理显示器句柄生命周期、句柄刷新和身份匹配 |
 | `dxva2/discovery.rs` | 枚举物理显示器、获取设备路径和生成临时 ID |
-| `dxva2/transport.rs` | 标准 VCP 的 `PacketTransport` 实现和传输错误识别 |
+| `dxva2/transport.rs` | 标准 VCP 的 `DdcTransport` 实现和传输错误识别 |
 | `dxva2/registry_edid.rs` | 通过 SetupAPI 和注册表读取、校验 EDID |
 | `sdk/` | 厂商运行库初始化、显示器枚举、EDID 读取和原始包传输 |
 | `library.rs` | 动态库生命周期和函数符号解析 |
@@ -110,13 +110,13 @@ dxva2 优先使用显示器设备接口路径。取得路径的过程包括：
 
 ### 7.1 dxva2
 
-dxva2 处理标准 VCP 正文：
+`Dxva2Display` 直接实现核心 `DdcTransport` 处理标准 VCP：
 
-- 读取正文 `01 VCP` 暂存 VCP 码，实际系统调用在读取响应时执行。
-- 写入正文 `03 VCP vH vL` 转换为 `SetVCPFeature`。
-- 其他地址返回通道支持缺失。
+- `read_vcp` 对标准地址直接调用 `GetVCPFeatureAndVCPFeatureReply` 并返回当前值与最大值。
+- `write_vcp` 对标准地址直接调用 `SetVCPFeature`。
+- 扩展地址返回 `UnsupportedFeature`，能力串请求沿用默认实现返回 `UnsupportedCapabilities`。
 
-读取结果转换为通用的 11 字节响应，再由核心协议解析。物理显示器句柄由 `Dxva2Display` 负责释放。
+物理显示器句柄由 `Dxva2Display` 负责释放。
 
 ### 7.2 Intel IGCL
 

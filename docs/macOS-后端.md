@@ -13,8 +13,8 @@
 | 原始绑定 | `agon-osd-macos-sys` | 框架链接、C 类型和函数声明 |
 | 框架封装 | `framework/cf.rs` | CoreFoundation 所有权、字符串和字典访问 |
 | 框架封装 | `framework/core_graphics.rs` | 在线外接显示器及厂商、型号、序列号查询 |
-| 框架封装 | `framework/core_display.rs` | 显示器信息字典和 `IOAVService` I²C 调用 |
-| 框架封装 | `framework/io_kit.rs` | IOKit 注册表对象、属性、父节点和迭代器 |
+| 框架封装 | `framework/core_display.rs` | 显示器信息字典查询 |
+| 框架封装 | `framework/io_kit.rs` | IOKit 注册表对象、属性、父节点、迭代器与 `IOAVService` I²C 调用 |
 | 显示器实现 | `display.rs` | 显示器枚举、服务匹配和 `PacketTransport` 实现 |
 
 原始绑定保持 ABI 定义。所有权规则和错误转换集中在框架封装。显示器业务规则集中在 `display.rs`。
@@ -49,7 +49,7 @@ FFI 会话在专用工作线程中创建、使用和销毁这些对象。
 
 ### 4.2 IOKit 服务匹配
 
-`MacDisplay::connect` 按 IOService 平面的递归遍历顺序处理注册表。遇到 `AppleCLCD2` 或 `IOMobileFramebufferShim` 时记录其路径；后续服务沿用这个关联，直到遇到下一个帧缓冲节点。AV 服务可能位于帧缓冲节点的子树之外，因此实现遍历完整的 IOService 平面，再依据 `IODisplayLocation` 选择关联服务。
+`enumerate()` 每次枚举仅遍历一次 IOService 平面，按最近出现的 `AppleCLCD2` 或 `IOMobileFramebufferShim` 路径归集 `DCPAVServiceProxy` 候选，并在热插拔导致迭代器失效时重置重试。AV 服务可能位于帧缓冲节点的子树之外，因此实现遍历完整的 IOService 平面，再依据 `IODisplayLocation` 选择关联服务。
 
 候选服务必须同时满足：
 

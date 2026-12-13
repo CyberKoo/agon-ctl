@@ -135,9 +135,7 @@ impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
             Route::Raw(index) => &mut self.raw[index],
         }
     }
-}
 
-impl<S: DdcTransport, R: DdcTransport> Channels<S, R> {
     fn read_using<T>(
         &mut self,
         request: DdcRequest,

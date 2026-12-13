@@ -47,7 +47,7 @@ impl Backend for NativeBackend {
                 .map(|display| (display.info().clone(), display))
                 .collect(),
         );
-        Ok(self.displays.infos().to_vec())
+        Ok(self.displays.infos())
     }
 
     fn read(&mut self, id: &str, feature: Feature) -> Result<VcpValue, ApiError> {

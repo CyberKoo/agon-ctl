@@ -1,9 +1,8 @@
 use crate::Library;
-use std::rc::Rc;
 
-pub(super) fn library() -> Rc<Library> {
+pub(super) fn library() -> Library {
     // No vendor SDK or hardware is used: all SDK entry points are test functions.
-    Rc::new(Library::load("SDK test", &["kernel32.dll"]).unwrap())
+    Library::load("SDK test", &["kernel32.dll"]).unwrap()
 }
 
 pub(super) fn edid() -> [u8; 128] {

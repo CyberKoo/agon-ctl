@@ -3,8 +3,10 @@ use agon_osd::{Address, DdcError, DdcTransport, EdidIdentity, TransportError};
 use agon_osd_linux_sys::{EACCES, EPERM};
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 const DDC_CI_ADDRESS: u16 = 0x37;
+const EDID_PROBE_GAP: Duration = Duration::from_millis(50);
 
 pub(crate) struct ProbedDevice<T> {
     pub(crate) device: T,
@@ -21,6 +23,7 @@ pub(crate) enum ProbeError {
 pub(crate) fn probe_device(path: &Path) -> Result<ProbedDevice<I2cDevice>, ProbeError> {
     let mut device = I2cDevice::open(path, DDC_CI_ADDRESS).map_err(probe_io_error)?;
     probe_transport(&mut device)?;
+    std::thread::sleep(EDID_PROBE_GAP);
     let identity = edid::read_identity(path);
     Ok(ProbedDevice { device, identity })
 }

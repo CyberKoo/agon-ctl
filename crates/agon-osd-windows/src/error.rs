@@ -18,7 +18,6 @@ pub enum WindowsError {
         code: i32,
     },
     InvalidData(&'static str),
-    NoRawChannel,
 }
 
 impl fmt::Display for WindowsError {
@@ -39,7 +38,6 @@ impl fmt::Display for WindowsError {
                 "{provider} {operation} failed with status {code}"
             ),
             Self::InvalidData(message) => formatter.write_str(message),
-            Self::NoRawChannel => formatter.write_str("no raw DDC/CI channel is available"),
         }
     }
 }

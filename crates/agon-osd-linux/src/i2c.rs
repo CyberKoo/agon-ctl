@@ -47,7 +47,14 @@ impl PacketTransport for I2cDevice {
 }
 
 pub(crate) fn bus_number(name: &OsStr) -> Option<u32> {
-    name.to_str()?.strip_prefix("i2c-")?.parse::<u32>().ok()
+    let digits = name.to_str()?.strip_prefix("i2c-")?;
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
+        return None;
+    }
+    digits.parse::<u32>().ok()
 }
 
 fn transport_error(operation: &'static str, error: io::Error) -> TransportError {
@@ -70,5 +77,19 @@ fn set_slave_address(file: &File, address: u16) -> io::Result<()> {
         Err(io::Error::last_os_error())
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bus_number_requires_canonical_decimal_digits() {
+        assert_eq!(bus_number(OsStr::new("i2c-0")), Some(0));
+        assert_eq!(bus_number(OsStr::new("i2c-12")), Some(12));
+        for invalid in ["i2c-", "i2c-+1", "i2c--1", "i2c-01", "i2c-1a", "not-i2c"] {
+            assert_eq!(bus_number(OsStr::new(invalid)), None, "{invalid}");
+        }
     }
 }

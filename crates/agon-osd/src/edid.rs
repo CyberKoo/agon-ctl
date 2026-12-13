@@ -30,14 +30,14 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidIdentity> {
 fn monitor_name(edid: &[u8]) -> Option<String> {
     edid[54..126]
         .chunks_exact(18)
-        .filter(|descriptor| descriptor[..3] == [0, 0, 0] && descriptor[3] == MONITOR_NAME_TAG)
+        .filter(|descriptor| descriptor[..5] == [0, 0, 0, MONITOR_NAME_TAG, 0])
         .find_map(|descriptor| {
-            let text = String::from_utf8_lossy(&descriptor[5..]);
-            let name = text
-                .trim_matches(|character: char| {
-                    character == '\0' || character.is_ascii_whitespace()
-                })
-                .to_owned();
+            let field = &descriptor[5..];
+            let end = field
+                .iter()
+                .position(|&byte| byte == b'\n' || byte == 0)
+                .unwrap_or(field.len());
+            let name = String::from_utf8_lossy(&field[..end]).trim().to_owned();
             (!name.is_empty()).then_some(name)
         })
 }
@@ -79,5 +79,24 @@ mod tests {
         bytes[126] = 1;
         bytes[127] = bytes[127].wrapping_sub(1);
         assert!(parse_edid(&bytes).is_some());
+    }
+
+    #[test]
+    fn monitor_name_stops_at_newline_or_nul_terminator() {
+        let mut bytes = valid_edid();
+        bytes[54..59].copy_from_slice(&[0, 0, 0, MONITOR_NAME_TAG, 0]);
+        bytes[59..72].copy_from_slice(b"AG326UZD2\nXYZ");
+        bytes[127] = 0_u8.wrapping_sub(bytes[..127].iter().fold(0_u8, |a, b| a.wrapping_add(*b)));
+        assert_eq!(
+            parse_edid(&bytes).unwrap().name.as_deref(),
+            Some("AG326UZD2")
+        );
+
+        bytes[59..72].copy_from_slice(b"AG326UZD2\0XYZ");
+        bytes[127] = 0_u8.wrapping_sub(bytes[..127].iter().fold(0_u8, |a, b| a.wrapping_add(*b)));
+        assert_eq!(
+            parse_edid(&bytes).unwrap().name.as_deref(),
+            Some("AG326UZD2")
+        );
     }
 }

@@ -87,10 +87,9 @@ impl FeatureDefinition {
 }
 
 fn parse_named(input: &str, values: &'static [NamedValue]) -> Option<u16> {
-    let normalized = normalize(input);
     values
         .iter()
-        .find(|named| named.name == normalized)
+        .find(|named| matches_normalized(input, named.name))
         .map(|named| named.value)
 }
 
@@ -119,8 +118,18 @@ impl fmt::Display for ValueParseError {
 
 impl Error for ValueParseError {}
 
-pub(super) fn normalize(input: &str) -> String {
-    input.trim().to_ascii_lowercase().replace('_', "-")
+pub(super) fn matches_normalized(input: &str, canonical: &str) -> bool {
+    let input = input.trim().as_bytes();
+    let canonical = canonical.as_bytes();
+    input.len() == canonical.len()
+        && input.iter().zip(canonical).all(|(&a, &b)| {
+            let normalized = if a == b'_' {
+                b'-'
+            } else {
+                a.to_ascii_lowercase()
+            };
+            normalized == b
+        })
 }
 
 fn parse_number(input: &str) -> Option<u16> {
@@ -129,8 +138,14 @@ fn parse_number(input: &str) -> Option<u16> {
         .strip_prefix("0x")
         .or_else(|| input.strip_prefix("0X"))
     {
+        if hex.is_empty() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
         u16::from_str_radix(hex, 16).ok()
     } else {
+        if input.is_empty() || !input.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
         input.parse().ok()
     }
 }
@@ -155,6 +170,9 @@ mod tests {
         );
         assert!(definition.parse_value_for_maximum("65536", 0).is_err());
         assert!(definition.parse_value_for_maximum("-1", 0).is_err());
+        assert!(definition.parse_value_for_maximum("+10", 0).is_err());
+        assert!(definition.parse_value_for_maximum("0x+10", 0).is_err());
+        assert_eq!(definition.parse_value_for_maximum(" DCI_P3 ", 0), Ok(4));
     }
 
     #[test]

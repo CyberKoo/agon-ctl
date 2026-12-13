@@ -1,4 +1,4 @@
-use super::{DiscoveredDisplay, RawDisplay};
+use super::{DiscoveredDisplay, RawDisplay, check_status};
 use crate::{Library, WindowsError};
 use agon_osd::{DisplayInfo, PacketTransport, TransportError, parse_edid};
 use agon_osd_windows_sys::adl::*;
@@ -7,9 +7,14 @@ use std::ffi::c_void;
 use std::rc::Rc;
 
 const PROVIDER: &str = "AMD ADL";
+#[cfg(target_pointer_width = "64")]
+const LIBRARY_NAMES: &[&str] = &["atiadlxx.dll"];
+#[cfg(target_pointer_width = "32")]
+const LIBRARY_NAMES: &[&str] = &["atiadlxy.dll"];
+const MAX_ADL_WRITE_PACKET: usize = 63;
 
 pub(crate) struct AdlProvider {
-    _library: Rc<Library>,
+    _library: Library,
     context: AdlContextHandle,
     destroy: Adl2MainControlDestroy,
     adapter_count: Adl2AdapterNumberOfAdaptersGet,
@@ -20,7 +25,7 @@ pub(crate) struct AdlProvider {
 
 impl AdlProvider {
     pub(crate) fn new() -> Result<Rc<Self>, WindowsError> {
-        let library = Rc::new(Library::load(PROVIDER, &["atiadlxx.dll", "atiadlxy.dll"])?);
+        let library = Library::load(PROVIDER, LIBRARY_NAMES)?;
         // SAFETY: each symbol type matches the documented ADL2 C ABI, and `library` stays alive
         // inside `AdlProvider` for as long as these function pointers can be invoked.
         let (create, destroy, adapter_count, display_info, get_edid, ddc_access): (
@@ -147,7 +152,11 @@ impl AdlProvider {
                 let mut key = [0; 128];
                 key.copy_from_slice(&bytes[..128]);
                 let location = format!("adl:{adapter_index}:{display_index}");
-                let name = identity.name.unwrap_or_else(|| display_name(info));
+                let fallback_name = display_name(info);
+                let name = identity
+                    .name
+                    .or_else(|| (!fallback_name.is_empty()).then_some(fallback_name))
+                    .unwrap_or_else(|| location.clone());
                 let info_out = DisplayInfo::new(
                     location.clone(),
                     name,
@@ -211,9 +220,15 @@ pub(crate) struct AdlDisplay {
 
 impl PacketTransport for AdlDisplay {
     fn write_packet(&mut self, packet: &[u8]) -> Result<(), TransportError> {
-        let mut message = Vec::with_capacity(packet.len() + 1);
-        message.push(0x6E);
-        message.extend_from_slice(packet);
+        if packet.is_empty() || packet.len() > MAX_ADL_WRITE_PACKET {
+            return Err(TransportError::InvalidRequest(
+                "invalid ADL DDC packet length",
+            ));
+        }
+        let mut message = [0_u8; MAX_ADL_WRITE_PACKET + 1];
+        message[0] = 0x6E;
+        message[1..1 + packet.len()].copy_from_slice(packet);
+        let send_len = (packet.len() + 1) as i32;
         let mut received = 0;
         // SAFETY: the adapter/display IDs and message buffer are valid for this synchronous call.
         let status = unsafe {
@@ -223,7 +238,7 @@ impl PacketTransport for AdlDisplay {
                 self.display_index,
                 0,
                 0,
-                message.len() as i32,
+                send_len,
                 message.as_mut_ptr().cast(),
                 &mut received,
                 std::ptr::null_mut(),
@@ -241,7 +256,8 @@ impl PacketTransport for AdlDisplay {
 
     fn read_packet(&mut self, response: &mut [u8]) -> Result<(), TransportError> {
         let mut command = [0x6F];
-        let mut received = response.len() as i32;
+        let mut received = i32::try_from(response.len())
+            .map_err(|_| TransportError::InvalidRequest("ADL response buffer is too large"))?;
         // SAFETY: the adapter/display IDs and command/response buffers are valid for this call.
         let status = unsafe {
             (self.provider.ddc_access)(
@@ -283,15 +299,7 @@ unsafe extern "system" fn malloc_callback(size: i32) -> *mut c_void {
 }
 
 fn check(status: i32, operation: &'static str) -> Result<(), WindowsError> {
-    if status == ADL_OK {
-        Ok(())
-    } else {
-        Err(WindowsError::Call {
-            provider: PROVIDER,
-            operation,
-            code: status,
-        })
-    }
+    check_status(PROVIDER, status, ADL_OK, operation)
 }
 
 fn is_connected(info: &AdlDisplayInfo) -> bool {
